@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.31
+// @version      6.23.32
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement, Bâtiments Mecha et Switch FDV avec configurations privées.
@@ -22,7 +22,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.31';
+    const SCRIPT_VERSION = '6.23.32';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -113,6 +113,7 @@
     };
     const EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR =
         '#galaxyExpeditionFleetTemplateContainer > span > a';
+    const EXPEDITION_V2_TEMPLATE_VALUE = '151';
     const EXPEDITION_V2_BUTTON_SELECTOR =
         '#sendExpeditionFleetTemplateFleet[onclick*="sendExpedtionFleetFromTemplate"]';
     const EXPEDITION_V2_STOP_TEXT = 'trop d`expéditions simultanées';
@@ -7073,7 +7074,7 @@
 
                 if (run.phase === 'expedition-v2-select-expe') {
                     updateRun(runId, {
-                        message: 'Expédition V2 — étape 3/4 : cliquer sur EXPE (3020)…',
+                        message: `Expédition V2 — étape 3/4 : cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})…`,
                     });
                     refreshUi();
                     const expeOption = await waitForExpeditionV2TemplateOption(
@@ -8622,7 +8623,7 @@
                 'expedition-v2-direction':
                     `Étape 2/4 — direction ${direction}, ${directionClicks}/${directionTarget} clic(s)`,
                 'expedition-v2-open-template': 'Étape 3/4 — ouvrir la liste des modèles',
-                'expedition-v2-select-expe': 'Étape 3/4 — cliquer sur EXPE (3020)',
+                'expedition-v2-select-expe': `Étape 3/4 — cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})`,
                 'expedition-v2-confirm-expe': 'Étape 3/4 — confirmer le modèle EXPE',
                 'expedition-v2-expeditions':
                     `Étape 4/4 — ${launchCount} lancement(s), attente du message d’arrêt`,
@@ -9509,10 +9510,10 @@
                 ? document.getElementById(normalizedDropdownId)
                 : null;
             const scopedCandidates = dropdown
-                ? [...dropdown.querySelectorAll('a[data-value="3020"]')]
+                ? [...dropdown.querySelectorAll(`a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`)]
                 : [];
             const globalCandidates = [
-                ...document.querySelectorAll('a[data-value="3020"]'),
+                ...document.querySelectorAll(`a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`),
             ];
             const candidates = [...new Set([...scopedCandidates, ...globalCandidates])];
             const option = candidates.find((element) => {
@@ -9525,8 +9526,8 @@
         }
 
         const selectorDescription = normalizedDropdownId
-            ? `#${normalizedDropdownId} a[data-value="3020"]`
-            : 'a[data-value="3020"] avec le texte EXPE';
+            ? `#${normalizedDropdownId} a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`
+            : `a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"] avec le texte EXPE`;
         throw new ElementNotFoundError(selectorDescription, timeoutMs);
     }
 
@@ -9539,14 +9540,18 @@
             const triggerValue = String(trigger?.getAttribute('data-value') || '').trim();
             const triggerText = String(trigger?.textContent || '').replace(/\s+/g, ' ').trim();
 
-            if (nativeSelect?.value === '3020' || triggerValue === '3020' || triggerText === 'EXPE') {
+            if (
+                nativeSelect?.value === EXPEDITION_V2_TEMPLATE_VALUE ||
+                triggerValue === EXPEDITION_V2_TEMPLATE_VALUE ||
+                triggerText === 'EXPE'
+            ) {
                 return;
             }
             await delay(75);
         }
 
         throw new Error(
-            'Le clic sur EXPE a été effectué, mais la page n’a pas confirmé le modèle 3020.'
+            `Le clic sur EXPE a été effectué, mais la page n’a pas confirmé le modèle ${EXPEDITION_V2_TEMPLATE_VALUE}.`
         );
     }
 
