@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.33
+// @version      6.23.34
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -22,7 +22,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.33';
+    const SCRIPT_VERSION = '6.23.34';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -52,6 +52,7 @@
     const GHOST_SLOWEST_SPEED_KEY = 'secretMultiLinkGhostSlowestSpeed';
     const GHOST_JAPAN_TIME_ZONE = 'Asia/Tokyo';
     const GHOST_FRANCE_TIME_ZONE = 'Europe/Paris';
+    const GHOST_MAX_GALAXIES = 9;
     const GHOST_ORIGIN_COORDINATES = Object.freeze({ galaxy: 6, system: 109, position: 15 });
     const GHOST_UNIVERSE_SPEED = 2;
     const GHOST_TARGET_POSITION = 16;
@@ -5782,7 +5783,7 @@
                     const galaxy = Number(coordinate?.galaxy);
                     const system = Number(coordinate?.system);
                     const position = Number(coordinate?.position);
-                    if (!Number.isSafeInteger(galaxy) || galaxy < 1 || galaxy > 6 ||
+                    if (!Number.isSafeInteger(galaxy) || galaxy < 1 || galaxy > GHOST_MAX_GALAXIES ||
                         !Number.isSafeInteger(system) || system < 1 || system > 499 ||
                         position !== GHOST_TARGET_POSITION) {
                         throw new Error('La coordonnée Ghost proposée est invalide. Relancez Ghost depuis ses paramètres.');
