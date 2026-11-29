@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.32
+// @version      6.23.33
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
-// @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement, Bâtiments Mecha et Switch FDV avec configurations privées.
+// @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
 // @author       Vous
 // @match        http://*/*
 // @match        https://*/*
@@ -22,7 +22,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.32';
+    const SCRIPT_VERSION = '6.23.33';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -36,7 +36,7 @@
         13: 'secretAttacksConfig',
         15: 'secretSwitchFdvConfig',
     };
-    const ACTION_SEQUENCE_PROFILES = [9, 13, 1, 11, 8, 6, 7, 4, 12, 15];
+    const ACTION_SEQUENCE_PROFILES = [9, 13, 1, 11, 8, 6, 7, 4, 15];
     const ACTION_SEQUENCE_PRESETS = {
         'exp-atk-rap-ghost': [9, 13, 11, 8],
     };
@@ -308,9 +308,6 @@
     });
     registerMenuCommandSafely('Configurer Rappatriement', () => {
         void openControlPanel(11);
-    });
-    registerMenuCommandSafely('Configurer Bâtiments Mecha', () => {
-        void openControlPanel(12);
     });
     registerMenuCommandSafely('Configurer Attaques', () => {
         void openControlPanel(13);
@@ -1352,6 +1349,7 @@
                     min-width: 142px;
                     background: linear-gradient(135deg, rgba(15, 118, 110, .98), rgba(6, 182, 212, .96));
                 }
+                .control-group.mecha-buildings { display: none !important; }
                 .control-group.attacks .quick {
                     background: linear-gradient(135deg, rgba(185, 28, 28, .98), rgba(234, 88, 12, .96));
                 }
@@ -3561,6 +3559,13 @@
 
     async function startFromStoredConfiguration(profileId = 1, options = {}) {
         const normalizedProfileId = normalizeProfileId(profileId);
+        if (normalizedProfileId === 12) {
+            cancelPendingActionSequence(12);
+            const ui = await ensureUi();
+            ui.showError('Bâtiments Mecha a été retiré des actions disponibles.');
+            ui.refresh();
+            return;
+        }
         const config = getStoredConfig(normalizedProfileId);
         if (config.links.length === 0) {
             const ui = await ensureUi();
@@ -4790,41 +4795,15 @@
     }
 
     async function startMechaAutomation() {
-        const config = getStoredConfig(12);
-        if (config.links.length !== 13 || config.mechaLinks2.length !== 13) {
-            const ui = await ensureUi();
-            ui.open(12);
-            ui.showError('Configurez exactement 13 liens dans chacune des deux listes de Bâtiments Mecha, dont Liens à traiter 2.');
-            ui.refresh();
-            return;
-        }
-
-        const now = Date.now();
-        const runId = createRunId();
-        GM_setValue(RUN_KEY, {
-            runId,
-            profileId: 12,
-            status: 'running',
-            combinedMode: false,
-            combinedKind: '',
-            nextProfileId: null,
-            phase: 'mecha-open-link',
-            currentLinkIndex: 0,
-            mechaRound: 1,
-            mechaClickCount: 0,
-            mechaSkippedCount: 0,
-            mechaPendingDelayMs: 0,
-            mechaPendingDelayLabel: '',
-            startedAt: now,
-            updatedAt: now,
-            message: 'Bâtiments Mecha — passage 1/2 : ouverture du lien 1/13…',
-        });
-        await setThisTabRunId(runId);
-        refreshUi();
-        navigateToUrl(config.links[0], true);
+        const ui = await ensureUi();
+        ui.showError('Bâtiments Mecha a été retiré des actions disponibles.');
+        ui.refresh();
     }
 
     async function resumeMechaAutomation(runId) {
+        await failRun(runId, 'Bâtiments Mecha a été retiré ; cette exécution a été arrêtée.');
+        return;
+
         try {
             let run = getActiveRun(runId);
             if (!run || run.profileId !== 12) return;
