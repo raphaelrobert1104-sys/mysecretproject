@@ -13,6 +13,9 @@ const code = source.replace('void boot().catch(showStartupError);', `
         executeStep, stopAutomation, failRun, startActionSequence, finishCurrentLink,
         resumeConstructionAutomation, resumeLifeformAutomation, resumeRepatriationAutomation,
         resumeExpeditionV2Automation, hasExpeditionV2StopText, readLifeformSlots,
+        readExpeditionTemplates, resolveExpeditionTemplate, isExpeditionTemplateSelected,
+        cacheExpeditionTemplates, expeditionKey, expeditionSnapshot, waitForPageExit,
+        attachAttackReportControls,
         getGhostTargetMs, formatGhostDateTimeWithJapan, parseGhostReturnTimeMs,
         calculateGhostCoordinateSuggestion, startGhostAutomation, resumeGhostAutomation,
         getStoredConfig, saveConfig, parseGhostSettings, ghostDistance, ghostOrigin, nextGhostSystem,
@@ -66,6 +69,12 @@ function harness(profileId, phase, extra = {}) {
     };
     let tab = {};
     const sandbox = {
+        MutationObserver: class {
+            constructor(cb) { h.observer = this; this.notify = cb; }
+            observe(target, options) { this.target = target; this.options = options; }
+            disconnect() { this.target = null; }
+        },
+        NodeFilter: { SHOW_TEXT: 4 },
         unsafeWindow: {},
         URL, Date: class extends Date { static now() { return h.now; } },
         window: {
@@ -82,6 +91,7 @@ function harness(profileId, phase, extra = {}) {
     };
     vm.runInNewContext(code, sandbox);
     h.api = sandbox.api;
+    h.window = sandbox.window;
     h.document = sandbox.document;
     h.game = sandbox.unsafeWindow;
     h.api.setup(h);
@@ -137,7 +147,7 @@ test('a second reload cannot extend the saved deadline', async () => {
 });
 
 test('Expédition V2 ignores a hidden old warning and stops on a visible warning', async () => {
-    const h = harness(9, 'expedition-v2-expeditions');
+    const h = expeditionPage('expedition-v2-expeditions');
     const msg = 'Trop d’expéditions simultanées';
     h.document.body.textContent = msg;
     assert.equal(h.api.hasExpeditionV2StopText(), false);
@@ -149,6 +159,7 @@ test('Expédition V2 ignores a hidden old warning and stops on a visible warning
     await h.api.resumeExpeditionV2Automation('test');
     assert.equal(h.clicks.length, 1);
     assert.equal(h.run.status, 'completed');
+    assert.equal(h.run.expeditionV2LaunchCount, 0);
 });
 
 test('Forme de vie makes no click if already full; stops after three stalled rounds', async () => {
@@ -443,4 +454,193 @@ test('Ghost displays the Japanese date on the following day and preserves settin
     assert.equal(h.run.ghostSettings.fleetSpeed, 3);
     assert.equal(h.run.ghostSettings.toleranceMinutes, 20);
     assert.match(h.api.formatGhostDateTimeWithJapan(target), /31\/10\/2027 à 21:00 \(01\/11\/2027 à 05:00 au Japon\)/);
+});
+
+function expeditionPage(phase = 'expedition-v2-open-template') {
+    const model = { id: '42', name: 'EXPE 8H' };
+    const h = harness(9, phase, {
+        expeditionTemplate: model, expeditionActiveModel: model, expeditionV2LaunchCount: 0, expeditionAttempts: 0,
+    });
+    h.select = {
+        options: [ { value: '0', textContent: '-' }, { value: '9', textContent: 'EXPE' },
+            { value: '42', textContent: ' EXPE   8H ' }, { value: '22', textContent: 'EXPE 10H' } ],
+        value: phase === 'expedition-v2-open-template' ? '0' : model.id,
+        get selectedOptions() { return this.options.filter(entry => entry.value === this.value); },
+    };
+    h.trigger = {
+        ...node(),
+        get textContent() { return h.select.selectedOptions[0].textContent; },
+        getAttribute(name) { return name === 'rel' ? 'dropdown28' : h.select.value; },
+    };
+    h.query = selector => {
+        if (selector === '#expeditionFleetTemplateSelect') return h.select;
+        if (selector.startsWith('#galaxyExpeditionFleetTemplateContainer')) return h.trigger;
+        if (selector.startsWith('#slots [data-tooltip-title')) return h.slots;
+        if (selector === '#slots #slotUsed') return h.used;
+        return null;
+    };
+    h.document.getElementById = id => id === 'dropdown28' ? {
+        querySelectorAll: () => h.select.options.map(opt => ({
+            ...node(opt.textContent), getAttribute: () => opt.value, click() { h.select.value = opt.value; },
+        })),
+    } : null;
+    return h;
+}
+
+test('Expédition V2 discovers only non-placeholder models and resolves an exact name after ID changes', () => {
+    const h = expeditionPage();
+    const models = h.api.readExpeditionTemplates();
+    assert.deepEqual(Array.from(models, entry => entry.name), ['EXPE', 'EXPE 8H', 'EXPE 10H']);
+    assert.equal(h.api.resolveExpeditionTemplate(models, null).id, '9');
+    assert.equal(h.api.resolveExpeditionTemplate(models, { id: '9', name: 'EXPE 8H' }).id, '42');
+    assert.equal(h.api.resolveExpeditionTemplate(models, { id: '9', name: 'Deleted' }), null);
+    models.push({ id: '99', name: 'EXPE' });
+    assert.equal(h.api.resolveExpeditionTemplate(models, null), null);
+    assert.equal(h.api.resolveExpeditionTemplate(models, { name: 'EXPE', id: '99' }).id, '99');
+    assert.equal(h.api.cacheExpeditionTemplates(models), true);
+    assert.equal(h.api.cacheExpeditionTemplates(models), false);
+    h.api.saveConfig(9, { links: [url], expeditionTemplate: models[2] });
+    assert.equal(h.api.getStoredConfig(9).expeditionTemplate.name, 'EXPE 10H');
+    h.window.location = new URL('https://other.test/game');
+    assert.equal(h.api.getStoredConfig(9).links.length, 0);
+    assert.equal(h.storage.has(h.api.expeditionKey('models')), false);
+});
+
+test('Expédition V2 checks the live model and confirms each send only after slots increase', async () => {
+    const h = expeditionPage();
+    h.run.expeditionTemplate = { name: 'EXPE 8H', id: '151' };
+    h.slots = node('Expéditions : 6/8');
+    const attempts = [];
+    h.onClick = selector => {
+        if (!selector.includes('sendExpedition')) return;
+        attempts.push([h.select.value, h.run.expeditionV2LaunchCount, h.run.phase]);
+    };
+    h.onDelay = () => {
+        if (h.run.phase === 'expedition-v2-await-send') h.slots = node('Expéditions : ' + (6 + attempts.length) + '/8');
+    };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.deepEqual(attempts, [['42', 0, 'expedition-v2-await-send'], ['42', 1, 'expedition-v2-await-send']]);
+    assert.equal(h.run.expeditionV2LaunchCount, 2);
+    assert.equal(h.run.expeditionAttempts, 2);
+});
+
+test('Expédition V2 stops before sending if the displayed label hides an incorrect selection', async () => {
+    const h = expeditionPage('expedition-v2-expeditions');
+    h.select.value = '9';
+    h.trigger = { ...node('EXPE 8H'), getAttribute: () => '42' };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'error');
+    assert.deepEqual(h.clicks, []);
+});
+
+test('Expédition V2 stops on missing acknowledgement; no automatic resend after a reload', async () => {
+    const h = expeditionPage('expedition-v2-expeditions');
+    h.used = node('11');
+    const notice = node('Flotte envoyée');
+    h.document.querySelectorAll = () => [notice];
+    let pending;
+    h.onClick = () => { pending = structuredClone(h.run); };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'error');
+    assert.match(h.run.message, /non confirmé/);
+    assert.equal(h.run.expeditionV2LaunchCount, 0);
+    assert.equal(h.clicks.length, 1);
+    h.storage.set(runKey, pending);
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'error');
+    assert.equal(h.clicks.length, 1);
+});
+
+test('Expédition V2 ignores unrelated fleet slots, accepts fresh game acknowledgements and stops on refusal', async () => {
+    for (const [message, expected] of [
+        ['', 0], ['Expédition lancée', 1], ['Flotte envoyée', 1], ['Erreur : flotte insuffisante', 0],
+    ]) {
+        const h = expeditionPage('expedition-v2-expeditions');
+        h.used = node('11');
+        h.document.querySelectorAll = () => h.clicks.length && message ? [node(message)] : [];
+        h.onDelay = () => {
+            if (h.clicks.length && !message.startsWith('Expédition')) h.used = node('12');
+            if (h.run.expeditionV2LaunchCount) h.slots = node('Expéditions : 8/8');
+        };
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.equal(h.run.expeditionV2LaunchCount, expected, message);
+        assert.equal(h.run.status, expected ? 'completed' : 'error');
+        assert.equal(h.clicks.length, 1);
+        if (message.startsWith('Erreur')) assert.match(h.run.message, /refusé/);
+    }
+});
+
+test('a new usable element ends the transition early, without mistaking existing fields for navigation', async () => {
+    const h = harness(1);
+    const timers = new Map();
+    const events = {};
+    Object.assign(h.window, {
+        addEventListener(type, cb) { events[type] = cb; },
+        removeEventListener(type) { delete events[type]; },
+        setTimeout(fn, ms) { timers.set(ms, fn); return ms; },
+        clearTimeout(id) { timers.delete(id); },
+    });
+    let next = node();
+    h.query = () => next;
+    const ready = h.api.waitForPageExit(3000, '#position');
+    const check = timers.get(40);
+    timers.delete(40);
+    check();
+    assert.ok(timers.has(80));
+    next = node();
+    timers.get(80)();
+    assert.equal(await ready, false);
+    assert.equal(timers.size, 0);
+    const exit = h.api.waitForPageExit(3000, '#position');
+    events.pagehide();
+    assert.equal(await exit, true);
+    assert.equal(timers.size, 0);
+    assert.deepEqual(events, {});
+});
+
+test('message scanning is scoped, batches changes and disconnects during its own updates', () => {
+    const h = harness(13);
+    let scans = 0;
+    const timers = new Map();
+    const area = {
+        isConnected: true,
+        addEventListener() {}, removeEventListener() {},
+        querySelectorAll() {
+            assert.equal(h.observer.target, null);
+            return [];
+        },
+    };
+    h.document.getElementById = () => ({});
+    h.document.createTreeWalker = target => {
+        assert.equal(target, area);
+        scans++;
+        return { nextNode() { return null; } };
+    };
+    h.window.setTimeout = cb => { timers.set(1, cb); return 1; };
+    h.window.clearTimeout = id => timers.delete(id);
+    const stop = h.api.attachAttackReportControls(area);
+    assert.equal(h.observer.target, area);
+    assert.equal(scans, 1);
+    for (let i = 0; i < 50; i++) h.observer.notify();
+    assert.equal(timers.size, 1);
+    timers.get(1)();
+    assert.equal(scans, 2);
+    assert.equal(timers.size, 0);
+    assert.equal(h.observer.target, area);
+    h.observer.notify();
+    stop();
+    assert.equal(h.observer.target, null);
+    assert.equal(timers.size, 0);
+});
+
+test('Expédition V2 reads a linked custom dropdown even without a native selector', () => {
+    const h = expeditionPage();
+    const query = h.query;
+    h.query = selector => selector === '#expeditionFleetTemplateSelect' ? null : query(selector);
+    const choices = h.api.readExpeditionTemplates();
+    assert.deepEqual(Array.from(choices, entry => entry.id), ['9', '42', '22']);
+    h.select.value = '42';
+    assert.equal(h.api.isExpeditionTemplateSelected(choices[1]), true);
+    assert.equal(h.api.isExpeditionTemplateSelected(choices[0]), false);
 });

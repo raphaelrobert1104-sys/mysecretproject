@@ -1,13 +1,12 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.36
+// @version      6.23.37
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
 // @author       Vous
-// @match        http://*/*
-// @match        https://*/*
+// @match        https://*.ogame.gameforge.com/game/*
 // @run-at       document-idle
 // @noframes
 // @grant        GM_getValue
@@ -22,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.36';
+    const SCRIPT_VERSION = '6.23.37';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -73,7 +72,6 @@
     };
     const PAGE_TIMEOUT_MS = 45000;
     const ELEMENT_TIMEOUT_MS = 7000;
-    const DOM_QUIET_MS = 1200;
     const ACTION_DELAY_FACTOR = 0.7;
     const MAX_CONSTRUCTION_ORDERS = 13;
     const POST_ACTION_DELAY_MIN_MS = 700;
@@ -116,10 +114,10 @@
     };
     const EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR =
         '#galaxyExpeditionFleetTemplateContainer > span > a';
-    const EXPEDITION_V2_TEMPLATE_VALUE = '151';
-    const EXPEDITION_V2_BUTTON_SELECTOR =
-        '#sendExpeditionFleetTemplateFleet[onclick*="sendExpedtionFleetFromTemplate"]';
-    const EXPEDITION_V2_STOP_TEXT = 'trop d`expéditions simultanées';
+    const EXPEDITION_TEMPLATE_SELECT = '#expeditionFleetTemplateSelect';
+    const EXPEDITION_TEMPLATE_CONTAINER = '#galaxyExpeditionFleetTemplateContainer';
+    const EXPEDITION_DEFAULT_NAME = 'EXPE';
+    const EXPEDITION_V2_BUTTON_SELECTOR = '#sendExpeditionFleetTemplateFleet';
     const EXPEDITION_V2_MAX_LAUNCHES = 100;
     const IMPORT_MAX_SELECTOR =
         '#div_importexport > div.content > div.right_box > div.right_content > div.payment > div > table > tbody > tr:nth-child(5) > td:nth-child(5) > a';
@@ -374,13 +372,60 @@
 
     async function boot() {
         await waitForDocumentReady();
-        installMobileFleetSpeedSelector();
-        installAttackReportControls();
+        const params = new URL(window.location.href).searchParams;
+        const component = params.get('component') || params.get('page');
+        if (component === 'fleetdispatch' || document.querySelector('#speedPercentage')) {
+            installMobileFleetSpeedSelector();
+        }
+        if (component === 'messages' || document.querySelector('#messagewrapper, #messagesContent, .message-item')) {
+            installAttackReportControls();
+        }
         const ui = await ensureUi();
+        if (component === 'galaxy' || document.querySelector(EXPEDITION_TEMPLATE_SELECT)) {
+            installExpeditionTemplateDiscovery();
+        }
         ui.refresh();
-        startUiWatchdog();
+        watchUiRemoval();
         await resumeAutomationForThisTab();
         await resumeQueuedActionSequence();
+    }
+
+    // Attendre uniquement les composants de la page courante. Une fois monté,
+    // surveiller le remplacement de leurs parents sans observer toute la page.
+    function watchGameArea(selector, attach) {
+        let area = null;
+        let cleanup;
+        let timer;
+        let deadline;
+        const parents = new MutationObserver(() => {
+            if (!area?.isConnected) restart();
+        });
+        function locate() {
+            area = typeof selector === 'function' ? selector() : document.querySelector(selector);
+            if (!area) {
+                if (Date.now() < deadline) timer = window.setTimeout(locate, 250);
+                return;
+            }
+            for (let parent = area.parentElement; parent; parent = parent.parentElement) {
+                parents.observe(parent, { childList: true });
+            }
+            cleanup = attach(area);
+        }
+        function stop() {
+            window.clearTimeout(timer);
+            parents.disconnect();
+            cleanup?.();
+            cleanup = null;
+            area = null;
+        }
+        function restart() {
+            stop();
+            deadline = Date.now() + ELEMENT_TIMEOUT_MS;
+            locate();
+        }
+        window.addEventListener('pagehide', stop);
+        window.addEventListener('pageshow', event => { if (event.persisted) restart(); });
+        restart();
     }
 
     function isAttackReportOpenForRow(row, reportElement) {
@@ -398,12 +443,12 @@
     }
 
     function installAttackReportControls() {
-        if (!/\/game\/index\.php(?:$|\/)/i.test(window.location.pathname) ||
-            !document.body || document.body.dataset.secretAttackReportObserverV4 === 'true') return;
-        document.body.dataset.secretAttackReportObserverV4 = 'true';
-        document.body.dataset.secretAttackReportObserver = 'true';
-        document.querySelectorAll('.secret-attack-report-toggle, .secret-attack-row-toggle')
-            .forEach((button) => button.remove());
+        watchGameArea(() => document.querySelector('#messagewrapper, #messagesContent, #messagescomponent, #messages, #messageContent, .messagesHolder') ||
+            document.querySelector('.message-item')?.parentElement ||
+            document.querySelector('#inhalt .content, #inhalt'), attachAttackReportControls);
+    }
+
+    function attachAttackReportControls(area) {
         const highlightStyleId = 'secret-attack-target-row-style';
         if (!document.getElementById(highlightStyleId)) {
             const style = document.createElement('style');
@@ -439,7 +484,7 @@
             let visibleBottom = rect.bottom;
             let visibleLeft = rect.left;
             let visibleRight = rect.right;
-            for (let current = element; current && current !== document.body; current = current.parentElement) {
+            for (let current = element; current && current !== area; current = current.parentElement) {
                 const style = window.getComputedStyle(current);
                 if (style.display === 'none' || style.visibility === 'hidden' ||
                     Number(style.opacity) === 0) return false;
@@ -464,10 +509,10 @@
 
         const findOutboundSpyReports = () => {
             const candidates = [];
-            for (const element of document.querySelectorAll('div, section, article, li')) {
+            for (const element of area.querySelectorAll('div, section, article, li')) {
                 // Le rapport replié peut conserver une boîte et du texte dans le DOM.
                 // Vérifier aussi le clipping des parents avant de le considérer ouvert.
-                if (!isExpandedReportVisible(element)) continue;
+                if (!/espionnage/i.test(element.textContent || '') || !isExpandedReportVisible(element)) continue;
                 const text = String(element.innerText || element.textContent || '').trim();
                 if (text.length < 80 || text.length > 18000 || !matchesOutboundSpyReport(text)) continue;
                 const coordinates = getAttackCoordinatesFromReport(element);
@@ -558,7 +603,6 @@
                     } else {
                         toggleAttackReportTarget({ galaxy, system, position });
                     }
-                    attackReportButtonsRefresh?.();
                 } catch (error) {
                     control.title = error instanceof Error ? error.message : String(error);
                     control.setAttribute('aria-label', control.title);
@@ -612,7 +656,7 @@
         const findAttackSummaryRows = () => {
             const rows = [];
             const seenRows = new Set();
-            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
             let textNode;
             while ((textNode = walker.nextNode())) {
                 if (!/\[\s*\d{1,2}\s*:\s*\d{1,3}\s*:\s*\d{1,2}\s*\]/.test(textNode.nodeValue || '') ||
@@ -620,7 +664,7 @@
 
                 let summary = null;
                 let current = textNode.parentElement;
-                for (let depth = 0; current && current !== document.body && depth < 14; depth += 1) {
+                for (let depth = 0; current && current !== area && depth < 14; depth += 1) {
                     const text = String(current.innerText || current.textContent || '').trim();
                     if (isOutboundAttackSummary(text)) {
                         summary = current;
@@ -635,7 +679,7 @@
                 let row = summary;
                 for (let depth = 0; depth < 6; depth += 1) {
                     const parent = row.parentElement;
-                    if (!parent || parent === document.body) break;
+                    if (!parent || parent === area) break;
                     const parentText = String(parent.innerText || parent.textContent || '').trim();
                     const parentRect = parent.getBoundingClientRect();
                     if (!isOutboundAttackSummary(parentText) || parentRect.height > 100) break;
@@ -657,25 +701,14 @@
                 const coordinateKey = getAttackCoordinateKey(report.coordinates);
                 if (!coordinateKey) continue;
                 const isConfigured = configuredKeys.has(coordinateKey);
-                const row = report.element.closest('.message-item');
-                // En mode ouvert, le contrôle doit rester dans le rapport, pas dans son en-tête.
-                row?.querySelectorAll('.secret-attack-row-toggle').forEach((control) => control.remove());
-                let button = [...report.element.querySelectorAll('.secret-attack-report-toggle')]
-                    .find((existing) => existing.dataset.coordinates === coordinateKey);
-                if (!button) button = createAttackControl('report', coordinateKey, isConfigured);
-                button.dataset.coordinates = coordinateKey;
                 const label = isConfigured ? '−' : '+';
-                if (button.textContent !== label) button.textContent = label;
-                button.style.cssText = getAttackButtonStyle('report', isConfigured);
-                const coordinatesLabel = coordinateKey.replace(/:/g, ' : ');
-                button.title = isConfigured
-                    ? `Retirer ${coordinatesLabel} de la liste Attaques.`
-                    : `Ajouter ${coordinatesLabel} à la liste Attaques.`;
-                button.setAttribute('aria-label', button.title);
+                let button = [...report.element.querySelectorAll('.secret-attack-report-toggle')]
+                    .find(existing => existing.dataset.coordinates === coordinateKey && existing.textContent === label);
+                if (!button) button = createAttackControl('report', coordinateKey, isConfigured);
                 if (button.parentElement !== report.element) report.element.appendChild(button);
                 activeButtons.add(button);
             }
-            for (const stale of document.querySelectorAll('.secret-attack-report-toggle')) {
+            for (const stale of area.querySelectorAll('.secret-attack-report-toggle')) {
                 if (!activeButtons.has(stale)) stale.remove();
             }
         };
@@ -686,12 +719,10 @@
             for (const summary of findAttackSummaryRows()) {
                 const { row, coordinates, coordinateKey } = summary;
                 const isConfigured = configuredKeys.has(coordinateKey);
-                if (isConfigured) {
-                    row.classList.add('secret-attack-row-targeted');
-                    activeRows.add(row);
-                } else {
-                    row.classList.remove('secret-attack-row-targeted');
+                if (row.classList.contains('secret-attack-row-targeted') !== isConfigured) {
+                    row.classList.toggle('secret-attack-row-targeted', isConfigured);
                 }
+                if (isConfigured) activeRows.add(row);
 
                 const isOpen = reports.some((report) => {
                     if (getAttackCoordinateKey(report.coordinates) !== coordinateKey) return false;
@@ -710,21 +741,6 @@
                     row.querySelectorAll('.secret-attack-row-toggle').forEach((existing) => existing.remove());
                     control = createAttackControl('row', coordinateKey, isConfigured);
                 }
-                control.dataset.coordinates = coordinateKey;
-                control.textContent = isConfigured ? '✓' : '+';
-                control.style.cssText = getAttackButtonStyle('row', isConfigured);
-                control.title = isConfigured
-                    ? `Vu — ${coordinateKey.replace(/:/g, ' : ')} est déjà dans Attaques.`
-                    : `Ajouter ${coordinateKey.replace(/:/g, ' : ')} à la liste Attaques.`;
-                control.setAttribute('aria-label', control.title);
-                if (isPassiveRowCheck) {
-                    control.setAttribute('role', 'img');
-                    control.style.pointerEvents = 'none';
-                } else {
-                    control.removeAttribute('role');
-                    control.style.pointerEvents = '';
-                }
-
                 const header = row.querySelector('.message-head') || row;
                 const deleteControl = header.querySelector(
                     '.message-delete, .delete, [class*="delete"], [aria-label*="supprimer" i], [title*="supprimer" i]'
@@ -749,41 +765,52 @@
                 }
                 activeButtons.add(control);
             }
-            for (const stale of document.querySelectorAll('.secret-attack-row-toggle')) {
+            for (const stale of area.querySelectorAll('.secret-attack-row-toggle')) {
                 if (!activeButtons.has(stale)) stale.remove();
             }
-            for (const highlighted of document.querySelectorAll('.secret-attack-row-targeted')) {
+            for (const highlighted of area.querySelectorAll('.secret-attack-row-targeted')) {
                 if (!activeRows.has(highlighted)) highlighted.classList.remove('secret-attack-row-targeted');
             }
         };
 
-        const syncAttackControls = () => {
-            const reports = findOutboundSpyReports();
-            const configuredKeys = getConfiguredAttackKeys();
-            syncReportButtons(reports, configuredKeys);
-            syncRowButtons(reports, configuredKeys);
-        };
-
-        attackReportButtonsRefresh = syncAttackControls;
-        syncAttackControls();
         let refreshTimer = 0;
-        const scheduleAttackControlsRefresh = () => {
-            if (refreshTimer) window.clearTimeout(refreshTimer);
-            refreshTimer = window.setTimeout(() => {
-                refreshTimer = 0;
-                syncAttackControls();
-            }, 180);
+        let configuredKeys = getConfiguredAttackKeys();
+        const observer = new MutationObserver(schedule);
+        function schedule() {
+            if (refreshTimer) return;
+            refreshTimer = window.setTimeout(sync, 100);
+        }
+        function sync() {
+            window.clearTimeout(refreshTimer);
+            refreshTimer = 0;
+            if (!area.isConnected) return;
+            // Les ajouts, retraits et surlignages du script ne relancent pas le scan.
+            observer.disconnect();
+            try {
+                const reports = findOutboundSpyReports();
+                syncReportButtons(reports, configuredKeys);
+                syncRowButtons(reports, configuredKeys);
+            } finally {
+                observer.observe(area, {
+                    childList: true, subtree: true, characterData: true, attributes: true,
+                    attributeFilter: ['class', 'aria-expanded', 'hidden', 'style'],
+                });
+            }
+        }
+        attackReportButtonsRefresh = () => {
+            configuredKeys = getConfiguredAttackKeys();
+            sync();
         };
-        const observer = new MutationObserver(scheduleAttackControlsRefresh);
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true,
-            characterData: true,
-            attributes: true,
-            attributeFilter: ['class', 'aria-expanded'],
-        });
-        document.body.addEventListener('transitionend', scheduleAttackControlsRefresh, true);
-        document.body.addEventListener('animationend', scheduleAttackControlsRefresh, true);
+        area.addEventListener('transitionend', schedule, true);
+        area.addEventListener('animationend', schedule, true);
+        sync();
+        return () => {
+            observer.disconnect();
+            window.clearTimeout(refreshTimer);
+            area.removeEventListener('transitionend', schedule, true);
+            area.removeEventListener('animationend', schedule, true);
+            attackReportButtonsRefresh = null;
+        };
     }
 
     function getAttackCoordinatesFromReport(reportNode) {
@@ -940,10 +967,13 @@
             syncMobileFleetSpeedSelector(host);
         };
 
-        mount();
-        const observer = new MutationObserver(mount);
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-        window.addEventListener('pagehide', () => observer.disconnect(), { once: true });
+        watchGameArea('#speedPercentage', slider => {
+            mount();
+            const observer = new MutationObserver(mount);
+            observer.observe(slider, { childList: true, subtree: true });
+            observer.observe(slider.parentElement, { childList: true });
+            return () => observer.disconnect();
+        });
     }
 
     function applyMobileFleetSpeed(step, host) {
@@ -1036,16 +1066,19 @@
 
         const shadow = host?.shadowRoot;
         if (!shadow) return;
-        shadow.querySelector('.current').textContent = `${value * 10} %`;
+        const current = shadow.querySelector('.current');
+        const label = `${value * 10} %`;
+        if (current.textContent !== label) current.textContent = label;
         shadow.querySelectorAll('button[data-speed-step]').forEach((button) => {
-            button.setAttribute('aria-pressed', String(Number(button.dataset.speedStep) === value));
+            const pressed = String(Number(button.dataset.speedStep) === value);
+            if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
         });
     }
 
     function updateMobileFleetSpeedStatus(host, message, isError = false) {
         const status = host?.shadowRoot?.querySelector('.status');
         if (!status) return;
-        status.textContent = message;
+        if (status.textContent !== message) status.textContent = message;
         status.classList.toggle('error', Boolean(isError));
     }
 
@@ -1100,7 +1133,7 @@
         return uiPromise;
     }
 
-    function startUiWatchdog() {
+    function watchUiRemoval() {
         const restoreUi = async () => {
             if (uiRestoreInProgress || !document.documentElement) return;
 
@@ -1124,9 +1157,12 @@
             }
         };
 
-        window.setInterval(() => {
-            void restoreUi();
-        }, 1200);
+        // L’interface est une fille directe de <html>. Aucun minuteur ni
+        // surveillance des mutations des descendants du jeu n’est nécessaire.
+        const observer = new MutationObserver(() => {
+            if (!uiHost?.isConnected) void restoreUi();
+        });
+        observer.observe(document.documentElement, { childList: true });
         window.addEventListener('pageshow', () => {
             void restoreUi();
         });
@@ -1685,7 +1721,7 @@
                 }
                 .actions button:hover { filter: brightness(1.1); transform: translateY(-1px); }
                 .actions button:active { transform: translateY(0) scale(.98); }
-                .save { background: linear-gradient(135deg, #475569, #334155); }
+                .save, .expedition-model-refresh { background: linear-gradient(135deg, #475569, #334155); }
                 .start { background: linear-gradient(135deg, #2563eb, #4f46e5); }
                 .stop { background: linear-gradient(135deg, #9f2436, #be123c); }
                 .debug-progress {
@@ -2015,6 +2051,14 @@
                 .ghost-settings label { display: block; margin: 0; }
                 .ghost-settings input:not([type="checkbox"]) { width: 100%; margin-top: 5px; font-size: 16px; }
                 .ghost-runner-confirm:disabled { opacity: .48; cursor: not-allowed; }
+                .expedition-models { margin-bottom: 14px; }
+                .expedition-model-row { display:flex; gap:8px; align-items:center; }
+                .expedition-model-row select {
+                    min-width:0; flex:1; padding:10px; border-radius:10px;
+                    color:#f8fafc; background:#101b31; border:1px solid #475569;
+                    font:600 16px system-ui; color-scheme:dark;
+                }
+                .expedition-model-row button { padding:10px; border-radius:10px; }
                 .switch-fdv-choices { display: grid; gap: 12px; margin-top: 18px; }
                 .switch-fdv-choices button { padding: 14px; border-radius: 12px; }
                 .switch-fdv-choices button:disabled { opacity: .4; cursor: not-allowed; filter: grayscale(1); }
@@ -2213,6 +2257,14 @@
                         <label for="repatriation-completion-delay">Attente après Rappatriement (secondes)</label>
                         <input id="repatriation-completion-delay" class="repatriation-completion-delay" type="number" min="0" max="86400" step="1" inputmode="numeric" value="0">
                         <p class="field-help">Délai fixe appliqué après l’envoi de la flotte et avant l’action suivante. 0 = aucun délai. Enregistré dans Tampermonkey.</p>
+                    </div>
+                    <div class="expedition-models" hidden>
+                        <label for="secret-expedition-template">Modèle de flotte</label>
+                        <div class="expedition-model-row">
+                            <select id="secret-expedition-template" aria-describedby="secret-expedition-info"></select>
+                            <button class="expedition-model-refresh" type="button">Actualiser</button>
+                        </div>
+                        <p id="secret-expedition-info" class="field-help" aria-live="polite"></p>
                     </div>
                     <div class="ghost-settings" style="display:none">
                         <label class="wide">Lune de départ · galaxie : système : position
@@ -2431,6 +2483,10 @@
             repatriationDelayGroup: shadow.querySelector('.repatriation-delay-group'),
             repatriationCompletionDelay: shadow.querySelector('.repatriation-completion-delay'),
             linksFieldGroup: shadow.querySelector('.links-field-group'),
+            expeditionModels: shadow.querySelector('.expedition-models'),
+            expeditionTemplate: shadow.querySelector('#secret-expedition-template'),
+            expeditionModelInfo: shadow.querySelector('#secret-expedition-info'),
+            expeditionRefresh: shadow.querySelector('.expedition-model-refresh'),
             linksLabel: shadow.querySelector('.links-label'),
             mechaLinks2Group: shadow.querySelector('.mecha-links-2-group'),
             mechaLinks2: shadow.querySelector('#secret-mecha-links-2'),
@@ -2514,6 +2570,7 @@
         refs.namedLinkNames.forEach((input) => input.addEventListener('input', updateCounter));
         refs.namedLinkUrls.forEach((input) => input.addEventListener('input', updateCounter));
         refs.save.addEventListener('click', () => saveFromPanel());
+        refs.expeditionRefresh.addEventListener('click', () => renderExpeditionTemplates());
         refs.stop.addEventListener('click', () => {
             void stopAutomation('Arrêt demandé depuis le panneau.');
         });
@@ -3124,8 +3181,43 @@
             if (editingProfileId === 13) renderAttackTargetsList();
         };
 
+        function selectedExpeditionTemplate() {
+            const option = refs.expeditionTemplate.selectedOptions[0];
+            return option?.value ? { id: option.value, name: option.dataset.name } : null;
+        }
+
+        function renderExpeditionTemplates(saved = selectedExpeditionTemplate()) {
+            const live = readExpeditionTemplates();
+            if (live.length) cacheExpeditionTemplates(live);
+            const choices = live.length ? live : GM_getValue(expeditionKey('models'), []);
+            const selected = resolveExpeditionTemplate(choices, saved);
+            const select = refs.expeditionTemplate;
+            const option = (id, name, label) => {
+                const entry = document.createElement('option');
+                entry.value = id;
+                entry.dataset.name = name;
+                entry.textContent = label;
+                return entry;
+            };
+            const entries = choices.map(({ id, name }) => option(id, name,
+                choices.some(other => other.id !== id && other.name === name) ? name + ' · ' + id : name));
+            if (!selected) entries.unshift(option('', '', saved
+                ? 'Indisponible : ' + saved.name
+                : choices.length ? 'Choisir un modèle…' : 'Détection à la prochaine visite'));
+            select.replaceChildren(...entries);
+            select.value = selected?.id || '';
+            select.disabled = !choices.length;
+            refs.expeditionModelInfo.textContent = live.length
+                ? 'Modèles détectés dans Galaxie. Enregistrez pour appliquer votre choix.'
+                : choices.length
+                    ? 'Dernière liste de cet univers. Pour la mettre à jour, ouvrez Galaxie.'
+                    : 'Ouvrez Galaxie puis revenez ici. Sans choix, seul le modèle nommé EXPE sera accepté.';
+        }
+
         function loadProfileIntoPanel(profileId) {
             editingProfileId = normalizeEditorProfileId(profileId);
+            refs.expeditionModels.hidden = editingProfileId !== 9;
+            if (editingProfileId === 9) renderExpeditionTemplates(getStoredConfig(9).expeditionTemplate);
             refs.mechaLinks2Group.style.display = editingProfileId === 12 ? 'block' : 'none';
 
             if ([3, 10, 14].includes(editingProfileId)) {
@@ -3194,7 +3286,7 @@
                           : editingProfileId === 8
                             ? 'Une URL unique pour Ghost. Elle reste enregistrée dans le stockage privé de Tampermonkey.'
                           : editingProfileId === 9
-                            ? 'Une URL unique. Expédition V2 choisit une direction et 0 à 6 déplacements, sélectionne EXPE, puis lance les expéditions jusqu’au message d’arrêt.'
+                            ? 'Enregistrez le lien Galaxie et choisissez le modèle à utiliser sur cet univers. Chaque envoi est vérifié avant le suivant.'
                           : editingProfileId === 11
                             ? 'Une URL unique. Rappatriement sélectionne la flotte, conserve les unités demandées, stationne sur la lune et transfère les ressources.'
                           : editingProfileId === 12
@@ -3454,6 +3546,17 @@
             }
 
             let flightSettings;
+            if (editingProfileId === 9) {
+                if (new URL(parsed.links[0]).origin !== window.location.origin) {
+                    showError('Utilisez une URL Galaxie de cet univers.');
+                    return;
+                }
+                if (!selectedExpeditionTemplate() &&
+                    (!refs.expeditionTemplate.disabled || getStoredConfig(9).expeditionTemplate)) {
+                    showError('Choisissez un modèle disponible depuis la page Galaxie.');
+                    return;
+                }
+            }
             if (editingProfileId === 8) {
                 const values = {};
                 for (const field of refs.ghostSettings.querySelectorAll('input')) {
@@ -3468,6 +3571,7 @@
             }
             showError('');
             saveConfig(editingProfileId, {
+                expeditionTemplate: editingProfileId === 9 ? selectedExpeditionTemplate() : null,
                 ghostSettings: flightSettings,
                 links: parsed.links,
                 mechaLinks2,
@@ -3521,38 +3625,32 @@
             refs.quick13.classList.toggle('running', profile13Running);
             refs.quick15.classList.toggle('running', profile15Running);
             refs.simpleMenuToggle.classList.toggle('running', simpleActionRunning);
-            refs.quick1.title = 'Ressources — cliquer pour ajouter à la séquence';
-            refs.quick4.title = 'Forme de vie — cliquer pour ajouter à la séquence';
-            refs.quick6.title = 'Import — cliquer pour ajouter à la séquence';
-            refs.quick7.title = 'Constructions — cliquer pour ajouter à la séquence';
-            refs.quick8.title = 'Ghost — cliquer pour ajouter à la séquence';
-            refs.quick9.title = 'Expédition V2 — cliquer pour ajouter à la séquence';
-            refs.quick11.title = 'Rappatriement — cliquer pour ajouter à la séquence';
-            refs.quick12.title = 'Bâtiments Mecha — cliquer pour ajouter à la séquence';
-            refs.quick13.title = 'Attaques — cliquer pour ajouter à la séquence';
-            refs.quick15.title = 'Switch FDV — cliquer pour ajouter à la séquence';
-            refs.actionButtons.forEach((button) => {
-                button.disabled = run.status === 'running' || Boolean(GM_getValue(ACTION_SEQUENCE_KEY, null));
-            });
             const queuedSequence = GM_getValue(ACTION_SEQUENCE_KEY, null);
-            refs.cancelActions.hidden = run.status !== 'running' && !queuedSequence;
-            refs.executeActions.disabled = selectedActionIds.length === 0 ||
-                run.status === 'running' || Boolean(queuedSequence);
+            const busy = run.status === 'running' || Boolean(queuedSequence);
+            refs.actionButtons.forEach(button => {
+                if (button.disabled !== busy) button.disabled = busy;
+            });
+            if (refs.cancelActions.hidden === busy) refs.cancelActions.hidden = !busy;
+            const disabled = selectedActionIds.length === 0 || busy;
+            if (refs.executeActions.disabled !== disabled) refs.executeActions.disabled = disabled;
+            let executeText;
             if (queuedSequence) {
-                refs.executeActions.textContent = `Séquence ${queuedSequence.index + 1}/${queuedSequence.actions.length} en cours…`;
+                executeText = `Séquence ${queuedSequence.index + 1}/${queuedSequence.actions.length} en cours…`;
             } else if (run.status === 'running') {
-                refs.executeActions.textContent = 'Séquence en cours…';
+                executeText = 'Séquence en cours…';
             } else if (selectedActionIds.length > 0) {
-                refs.executeActions.textContent = `Exécuter · ${selectedActionIds.length} action${selectedActionIds.length > 1 ? 's' : ''}`;
+                executeText = `Exécuter · ${selectedActionIds.length} action${selectedActionIds.length > 1 ? 's' : ''}`;
             } else {
-                refs.executeActions.textContent = 'Exécuter';
+                executeText = 'Exécuter';
             }
 
+            if (refs.executeActions.textContent !== executeText) refs.executeActions.textContent = executeText;
             const debugText = formatDebugProgress(run);
             const debugWasDismissed =
                 Boolean(run.runId) && GM_getValue(DEBUG_DISMISSED_RUN_KEY, '') === run.runId;
-            refs.debugProgressContent.textContent = debugText;
-            refs.debugProgress.style.display = debugText && !debugWasDismissed ? 'grid' : 'none';
+            if (refs.debugProgressContent.textContent !== debugText) refs.debugProgressContent.textContent = debugText;
+            const display = debugText && !debugWasDismissed ? 'grid' : 'none';
+            if (refs.debugProgress.style.display !== display) refs.debugProgress.style.display = display;
             refs.debugProgress.classList.toggle('running', run.status === 'running');
             refs.debugProgress.classList.toggle('completed', run.status === 'completed');
             refs.debugProgress.classList.toggle(
@@ -3560,36 +3658,38 @@
                 run.status === 'error' || run.status === 'needs-actions'
             );
 
+            let statusText;
             if (run.message) {
-                refs.status.textContent = run.message;
+                statusText = run.message;
             } else if (isCombinedPanel) {
                 const targets = editingProfileId === 3
                     ? [9, 1]
                     : [9, 4];
                 const firstConfig = getStoredConfig(targets[0]);
                 const secondConfig = getStoredConfig(targets[1]);
-                refs.status.textContent =
+                statusText =
                     `${getProfileLabel(targets[0])} : ${firstConfig.links.length} lien(s) · ` +
                     `${getProfileLabel(targets[1])} : ${secondConfig.links.length} lien(s).`;
             } else if (editingProfileId === 7 && !config.constructionLoadingUrl) {
-                refs.status.textContent =
+                statusText =
                     'Constructions : configurez la Page de chargement.';
             } else if (editingProfileId === 12) {
-                refs.status.textContent = `Bâtiments Mecha : liste 1 — ${config.links.length}/13 liens ; ` +
+                statusText = `Bâtiments Mecha : liste 1 — ${config.links.length}/13 liens ; ` +
                     `Liens à traiter 2 — ${config.mechaLinks2.length}/13 liens.`;
             } else if (editingProfileId === 13) {
-                refs.status.textContent = !config.startUrl
+                statusText = !config.startUrl
                     ? 'Attaques : configurez la Page de départ fixe.'
                     : config.links.length > 0
                       ? `Attaques : ${config.links.length}/200 coordonnées suivies · Page de départ prête.`
                       : 'Attaques : ajoutez une coordonnée depuis le bouton + d’un rapport d’espionnage envoyé.';
             } else if (config.links.length > 0) {
-                refs.status.textContent =
+                statusText =
                     `${getProfileLabel(editingProfileId)} : ${config.links.length} lien(s) prêt(s).`;
             } else {
-                refs.status.textContent =
+                statusText =
                     `${getProfileLabel(editingProfileId)} : configurez les liens.`;
             }
+            if (refs.status.textContent !== statusText) refs.status.textContent = statusText;
         }
 
         return {
@@ -3604,6 +3704,11 @@
             },
             refresh,
             showError,
+            onExpeditionTemplatesChanged() {
+                if (editingProfileId === 9 && refs.panel.classList.contains('open')) {
+                    renderExpeditionTemplates(selectedExpeditionTemplate() || getStoredConfig(9).expeditionTemplate);
+                }
+            },
             showConstructionError: showConstructionRunnerError,
             isMounted: () => host.isConnected && document.documentElement.contains(host),
         };
@@ -4637,7 +4742,7 @@
                     });
                     if (!getActiveRun(runId)) return;
 
-                    const pageExitPromise = waitForPageExit(3000);
+                    const pageExitPromise = waitForPageExit(3000, REPATRIATION_MOON_SELECTOR);
                     updateRun(runId, {
                         phase: 'repatriation-wait-page-2',
                         repatriationPendingDelayMs: 0,
@@ -5117,7 +5222,9 @@
                             ? 'Action 2/3 : clic Désactiver effectué, attente du chargement…'
                             : 'Action 3/3 : clic Sélectionner Roctas effectué, attente du chargement…',
                     });
-                    const pageExit = waitForPageExit(3000);
+                    const pageExit = waitForPageExit(3000, removing
+                        ? '#selectLifeform2[data-lifeformid="2"]:not(.disabled)'
+                        : '#removeLifeform:not(.disabled)');
                     button.click();
                     refreshUi();
                     if (await pageExit) return;
@@ -5371,7 +5478,7 @@
                         clickable: true,
                     });
                     if (!getActiveRun(runId)) return;
-                    const pageExitPromise = waitForPageExit(3000);
+                    const pageExitPromise = waitForPageExit(3000, ATTACK_SEND_SELECTOR);
                     updateRun(runId, {
                         phase: 'attack-wait-page-2',
                         message:
@@ -5765,7 +5872,7 @@
                             'attente de la page de destination…',
                     });
                     refreshUi();
-                    const pageExitPromise = waitForPageExit(3000);
+                    const pageExitPromise = waitForPageExit(3000, GHOST_POSITION_SELECTOR);
                     continueButton.click();
                     const pageExited = await pageExitPromise;
                     if (pageExited) return;
@@ -6489,6 +6596,9 @@
                     ? Number(options.nextProfileId)
                     : null,
             phase: 'expedition-v2-open-link',
+            expeditionTemplate: config.expeditionTemplate,
+            expeditionUrl: config.links[0],
+            expeditionAttempts: 0,
             currentLinkIndex: 0,
             expeditionV2Direction: direction,
             expeditionV2DirectionTarget: directionTarget,
@@ -6521,6 +6631,10 @@
             const configuredUrl = config.links[0];
             if (!configuredUrl) {
                 throw new Error('L’URL d’Expédition V2 est absente ou invalide.');
+            }
+            if (new URL(configuredUrl).origin !== window.location.origin ||
+                (run.expeditionUrl && run.expeditionUrl !== configuredUrl)) {
+                throw new Error('Expédition V2 : univers ou URL modifiés. Relancez depuis Galaxie.');
             }
 
             while (true) {
@@ -6621,82 +6735,90 @@
                 }
 
                 if (run.phase === 'expedition-v2-open-template') {
-                    updateRun(runId, {
-                        message: 'Expédition V2 — étape 3/4 : ouvrir la liste des modèles de flotte…',
+                    const visible = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
+                    const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
+                    const model = resolveExpeditionTemplate(readExpeditionTemplates(), run.expeditionTemplate);
+                    if (model && isExpeditionTemplateSelected(model)) {
+                        updateRun(runId, { phase: 'expedition-v2-confirm-expe', expeditionActiveModel: model });
+                        continue;
+                    }
+                    if (!visible && select && isElementVisible(select)) {
+                        const choice = await waitForExpeditionModel(run);
+                        if (!choice || !getActiveRun(runId)) return;
+                        updateRun(runId, { phase: 'expedition-v2-confirm-expe', expeditionActiveModel: choice });
+                        select.value = choice.id;
+                        select.dispatchEvent(new Event('input', { bubbles: true }));
+                        select.dispatchEvent(new Event('change', { bubbles: true }));
+                        continue;
+                    }
+                    const trigger = await waitForElement(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR, {
+                        timeoutMs: ELEMENT_TIMEOUT_MS, clickable: true,
                     });
-                    refreshUi();
-                    const templateTrigger = await waitForElement(
-                        EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR,
-                        {
-                            timeoutMs: ELEMENT_TIMEOUT_MS,
-                            clickable: true,
-                        }
-                    );
                     if (!getActiveRun(runId)) return;
-                    const dropdownId = String(templateTrigger.getAttribute('rel') || '')
-                        .trim()
-                        .replace(/^#/, '');
-
                     updateRun(runId, {
                         phase: 'expedition-v2-select-expe',
-                        expeditionV2TemplateDropdownId: dropdownId,
-                        expeditionV2PendingDelayMs: getRandomDelayMs(
-                            EXPEDITION_V2_DELAY_MIN_MS,
-                            EXPEDITION_V2_DELAY_MAX_MS
-                        ),
-                        expeditionV2PendingDelayLabel: 'l’ouverture de la liste des modèles',
-                        message:
-                            `Expédition V2 — étape 3/4 : liste ouverte` +
-                            `${dropdownId ? ` (${dropdownId})` : ''}.`,
+                        expeditionV2PendingDelayMs: getRandomDelayMs(EXPEDITION_V2_DELAY_MIN_MS, EXPEDITION_V2_DELAY_MAX_MS),
+                        expeditionV2PendingDelayLabel: 'l’ouverture des modèles',
+                        message: 'Expédition V2 — lecture des modèles de cet univers…',
                     });
-                    refreshUi();
-                    templateTrigger.click();
+                    trigger.click();
                     continue;
                 }
 
                 if (run.phase === 'expedition-v2-select-expe') {
-                    updateRun(runId, {
-                        message: `Expédition V2 — étape 3/4 : cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})…`,
-                    });
-                    refreshUi();
-                    const expeOption = await waitForExpeditionV2TemplateOption(
-                        run.expeditionV2TemplateDropdownId,
-                        ELEMENT_TIMEOUT_MS
-                    );
-                    if (!getActiveRun(runId)) return;
-
+                    const model = await waitForExpeditionModel(run);
+                    if (!model) return;
+                    const option = await waitForExpeditionOption(run, model);
+                    if (!option || !getActiveRun(runId)) return;
                     updateRun(runId, {
                         phase: 'expedition-v2-confirm-expe',
-                        expeditionV2PendingDelayMs: getRandomDelayMs(
-                            EXPEDITION_V2_DELAY_MIN_MS,
-                            EXPEDITION_V2_DELAY_MAX_MS
-                        ),
-                        expeditionV2PendingDelayLabel: 'la sélection du modèle EXPE',
-                        message: 'Expédition V2 — étape 3/4 terminée : option EXPE sélectionnée.',
+                        expeditionActiveModel: model,
+                        expeditionV2PendingDelayMs: getRandomDelayMs(EXPEDITION_V2_DELAY_MIN_MS, EXPEDITION_V2_DELAY_MAX_MS),
+                        expeditionV2PendingDelayLabel: 'la sélection de « ' + model.name + ' »',
+                        message: 'Expédition V2 — vérification du modèle « ' + model.name + ' »…',
                     });
-                    refreshUi();
-                    expeOption.click();
+                    option.click();
                     continue;
                 }
 
                 if (run.phase === 'expedition-v2-confirm-expe') {
-                    updateRun(runId, {
-                        message: 'Expédition V2 — étape 3/4 : vérifier que le modèle EXPE est actif…',
-                    });
-                    refreshUi();
-                    await waitForExpeditionV2TemplateSelection(ELEMENT_TIMEOUT_MS);
-                    if (!getActiveRun(runId)) return;
-
+                    const model = run.expeditionActiveModel;
+                    const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
+                    while (!isExpeditionTemplateSelected(model)) {
+                        if (!getActiveRun(runId)) return;
+                        if (!model || Date.now() >= deadline) {
+                            throw new Error('Modèle de flotte non confirmé par OGame. Aucun envoi.');
+                        }
+                        await delay(100);
+                    }
                     updateRun(runId, {
                         phase: 'expedition-v2-expeditions',
-                        message: 'Expédition V2 — étape 3/4 confirmée : modèle EXPE actif.',
+                        message: 'Expédition V2 — modèle « ' + model.name + ' » confirmé.',
+                    });
+                    refreshUi();
+                    continue;
+                }
+
+                if (run.phase === 'expedition-v2-await-send') {
+                    const result = await waitForExpeditionReceipt(run);
+                    if (!result || !getActiveRun(runId)) return;
+                    if (result === 'limit') {
+                        await completeExpeditionV2(runId);
+                        return;
+                    }
+                    const count = (run.expeditionV2LaunchCount || 0) + 1;
+                    updateRun(runId, {
+                        phase: 'expedition-v2-expeditions',
+                        expeditionV2LaunchCount: count,
+                        expeditionReceipt: null,
+                        message: 'Expédition V2 — ' + count + ' envoi(s) confirmé(s).',
                     });
                     refreshUi();
                     continue;
                 }
 
                 if (run.phase === 'expedition-v2-expeditions') {
-                    if (hasExpeditionV2StopText()) {
+                    if (hasExpeditionV2StopText() || expeditionSlotsNow()?.remaining === 0) {
                         await completeExpeditionV2(runId);
                         return;
                     }
@@ -6747,16 +6869,24 @@
                         await completeExpeditionV2(runId);
                         return;
                     }
-                    const nextLaunchCount = launchCount + 1;
+                    if (!isExpeditionTemplateSelected(run.expeditionActiveModel)) {
+                        throw new Error('Expédition V2 : le modèle actif a changé. Aucun nouvel envoi.');
+                    }
+                    const before = expeditionSnapshot();
+                    if (before.slots?.remaining === 0) {
+                        await completeExpeditionV2(runId);
+                        return;
+                    }
+                    // Persister la demande, pas une réussite : un rechargement ne doit jamais rejouer le clic.
                     updateRun(runId, {
-                        expeditionV2LaunchCount: nextLaunchCount,
+                        phase: 'expedition-v2-await-send',
+                        expeditionAttempts: (run.expeditionAttempts || 0) + 1,
+                        expeditionReceipt: { ...before, deadline: Date.now() + ELEMENT_TIMEOUT_MS },
                         expeditionV2LaunchDelayReady: false,
                         expeditionV2PendingDelayMs: 0,
                         expeditionV2PendingDelayLabel: '',
                         expeditionV2PendingDelayPosition: '',
-                        message:
-                            `Expédition V2 — ${nextLaunchCount} tentative(s) d’envoi, ` +
-                            'recherche du message d’arrêt…',
+                        message: 'Expédition V2 — envoi demandé, confirmation en attente…',
                     });
                     refreshUi();
                     expeditionButton.click();
@@ -6877,9 +7007,7 @@
             status: 'completed',
             phase: 'expedition-v2-completed',
             updatedAt: Date.now(),
-            message:
-                `Expédition V2 terminée après ${Math.max(0, Number(run.expeditionV2LaunchCount) || 0)} ` +
-                'tentative(s) : le message d’arrêt a été détecté.',
+            message: 'Limite d’expéditions atteinte. ' + (run.expeditionV2LaunchCount || 0) + ' envoi(s) confirmé(s).',
         });
         await clearThisTabRunId(runId);
         refreshUi();
@@ -7168,7 +7296,7 @@
                     });
                     if (!getActiveRun(runId)) return;
 
-                    const pageExitPromise = waitForPageExit(3000);
+                    const pageExitPromise = waitForPageExit(3000, CONSTRUCTION_RESOURCE_SELECTORS.r1);
                     updateRun(runId, {
                         phase: 'construction-wait-resources-page',
                         message:
@@ -7740,7 +7868,9 @@
             // correctement après une navigation ou un rechargement de page.
             if (!advanceStep(runId, stepIndex)) return true;
             const waitsForPage = step.waitAfter === 'page';
-            const pageExitPromise = waitsForPage ? waitForPageExit(3000) : null;
+            const pageExitPromise = waitsForPage
+                ? waitForPageExit(3000, getActionSteps(getRunState().profileId)[stepIndex + 1]?.selector || '#sendall')
+                : null;
             const clickCount = Math.max(1, Math.floor(Number(step.clickCount) || 1));
             const clickIntervalMs = scaleActionDelayMs(step.clickIntervalMs);
 
@@ -7755,6 +7885,7 @@
                             pageExitPromise.then((didExit) => (didExit ? 'page-exited' : 'no-exit')),
                             delay(clickIntervalMs).then(() => 'interval-finished'),
                         ]);
+                        if (intervalResult === 'no-exit') break;
                         if (intervalResult === 'page-exited') {
                             console.info(
                                 '[Projet secret] La page a été quittée avant le second clic ; le premier clic a été pris en compte.'
@@ -8254,10 +8385,10 @@
                 'expedition-v2-direction':
                     `Étape 2/4 — direction ${direction}, ${directionClicks}/${directionTarget} clic(s)`,
                 'expedition-v2-open-template': 'Étape 3/4 — ouvrir la liste des modèles',
-                'expedition-v2-select-expe': `Étape 3/4 — cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})`,
-                'expedition-v2-confirm-expe': 'Étape 3/4 — confirmer le modèle EXPE',
-                'expedition-v2-expeditions':
-                    `Étape 4/4 — ${launchCount} tentative(s), attente du message d’arrêt`,
+                'expedition-v2-select-expe': 'Étape 3/4 — sélectionner le modèle',
+                'expedition-v2-confirm-expe': 'Étape 3/4 — confirmer le modèle',
+                'expedition-v2-expeditions': 'Étape 4/4 — préparer l’envoi',
+                'expedition-v2-await-send': 'Étape 4/4 — vérifier l’envoi',
                 'expedition-v2-completed': 'Expédition V2 terminée',
             };
             actionLabel = labels[run.phase] || `Phase inconnue : ${run.phase}`;
@@ -8273,7 +8404,8 @@
         const message = typeof run.message === 'string' ? run.message : '';
         return (
             `${runLabel}\nDirection ${direction} · Déplacements ${directionClicks}/${directionTarget} · ` +
-            `Expéditions ${launchCount}\n${actionLabel}` +
+            `Modèle : ${run.expeditionActiveModel?.name || run.expeditionTemplate?.name || EXPEDITION_DEFAULT_NAME}\n` +
+            `Envois confirmés : ${launchCount} · Tentatives : ${run.expeditionAttempts || 0}\n${actionLabel}` +
             (message ? `\n${message}` : '')
         );
     }
@@ -8518,6 +8650,8 @@
         const normalizedProfileId = normalizeProfileId(profileId);
         const stored = normalizedProfileId === 13
             ? readAttackStorage()
+            : normalizedProfileId === 9
+                ? readExpeditionConfig()
             : GM_getValue(CONFIG_KEYS[normalizedProfileId], null);
         if (!stored || typeof stored !== 'object') {
             return {
@@ -8590,12 +8724,21 @@
             smallTransporterCapacity,
             largeTransporterCapacity,
             attackCounters,
+            expeditionTemplate: normalizedProfileId === 9 ? stored.expeditionTemplate || null : null,
             ghostSettings: normalizedProfileId === 8 ? parseGhostSettings(stored.ghostSettings) : undefined,
         };
     }
 
     function saveConfig(profileId, config) {
         const normalizedProfileId = normalizeProfileId(profileId);
+        if (normalizedProfileId === 9) {
+            const url = validateHttpUrl(config.links?.[0]);
+            if (!url || new URL(url).origin !== window.location.origin) {
+                throw new Error('Expédition V2 : URL de cet univers requise.');
+            }
+            GM_setValue(expeditionKey('config'), { links: [url], expeditionTemplate: config.expeditionTemplate || null });
+            return;
+        }
         if (normalizedProfileId === 12) {
             GM_setValue(CONFIG_KEYS[12], {
                 links: config.links.slice(0, 13),
@@ -9141,58 +9284,168 @@
         throw new ElementNotFoundError(selector, options.timeoutMs);
     }
 
-    async function waitForExpeditionV2TemplateOption(dropdownId, timeoutMs) {
-        const normalizedDropdownId = String(dropdownId || '').trim().replace(/^#/, '');
-        const deadline = Date.now() + timeoutMs;
-
-        while (Date.now() < deadline) {
-            const dropdown = normalizedDropdownId
-                ? document.getElementById(normalizedDropdownId)
-                : null;
-            const scopedCandidates = dropdown
-                ? [...dropdown.querySelectorAll(`a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`)]
-                : [];
-            const globalCandidates = [
-                ...document.querySelectorAll(`a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`),
-            ];
-            const candidates = [...new Set([...scopedCandidates, ...globalCandidates])];
-            const option = candidates.find((element) => {
-                const text = String(element.textContent || '').replace(/\s+/g, ' ').trim();
-                return text === 'EXPE' && isElementVisible(element) && isElementClickable(element);
-            });
-
-            if (option) return option;
-            await delay(75);
-        }
-
-        const selectorDescription = normalizedDropdownId
-            ? `#${normalizedDropdownId} a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`
-            : `a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"] avec le texte EXPE`;
-        throw new ElementNotFoundError(selectorDescription, timeoutMs);
+    function expeditionKey(part) {
+        return CONFIG_KEYS[9] + ':' + window.location.origin + ':' + part;
     }
 
-    async function waitForExpeditionV2TemplateSelection(timeoutMs) {
-        const deadline = Date.now() + timeoutMs;
+    function readExpeditionConfig() {
+        const current = GM_getValue(expeditionKey('config'), null);
+        if (current) return current;
+        const legacy = GM_getValue(CONFIG_KEYS[9], null);
+        const url = validateHttpUrl(legacy?.links?.[0]);
+        return url && new URL(url).origin === window.location.origin ? legacy : null;
+    }
 
-        while (Date.now() < deadline) {
-            const nativeSelect = document.querySelector('#expeditionFleetTemplateSelect');
-            const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
-            const triggerValue = String(trigger?.getAttribute('data-value') || '').trim();
-            const triggerText = String(trigger?.textContent || '').replace(/\s+/g, ' ').trim();
+    function templateName(value) {
+        return String(value || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    }
 
-            if (
-                nativeSelect?.value === EXPEDITION_V2_TEMPLATE_VALUE ||
-                triggerValue === EXPEDITION_V2_TEMPLATE_VALUE ||
-                triggerText === 'EXPE'
-            ) {
-                return;
+    function expeditionDropdown() {
+        const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
+        const id = trigger?.getAttribute('rel')?.trim().replace(/^#/, '');
+        return (id && document.getElementById(id)) || document.querySelector(EXPEDITION_TEMPLATE_CONTAINER + ' ul');
+    }
+
+    function readExpeditionTemplates() {
+        const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
+        const models = new Map();
+        const collect = nodes => {
+            for (const node of nodes || []) {
+                const id = String(node.value ?? node.getAttribute('data-value') ?? '').trim();
+                const name = templateName(node.textContent);
+                if (node.disabled || node.hidden || !id || id === '0' || !name || name === '-') continue;
+                models.set(id, { id, name });
             }
-            await delay(75);
-        }
+        };
+        collect(select?.options);
+        if (!models.size) collect(expeditionDropdown()?.querySelectorAll('a[data-value]'));
+        return [...models.values()];
+    }
 
-        throw new Error(
-            `Le clic sur EXPE a été effectué, mais la page n’a pas confirmé le modèle ${EXPEDITION_V2_TEMPLATE_VALUE}.`
-        );
+    function cacheExpeditionTemplates(models) {
+        if (!models.length) return false;
+        const key = expeditionKey('models');
+        if (JSON.stringify(GM_getValue(key, [])) === JSON.stringify(models)) return false;
+        GM_setValue(key, models);
+        return true;
+    }
+
+    function resolveExpeditionTemplate(models, saved) {
+        const name = saved?.name || EXPEDITION_DEFAULT_NAME;
+        const named = models.filter(item => item.name === name);
+        return named.find(item => item.id === saved?.id) || (named.length === 1 ? named[0] : null);
+    }
+
+    function installExpeditionTemplateDiscovery() {
+        const scan = () => {
+            if (cacheExpeditionTemplates(readExpeditionTemplates())) {
+                void uiPromise?.then(ui => ui.onExpeditionTemplatesChanged());
+            }
+        };
+        watchGameArea(EXPEDITION_TEMPLATE_CONTAINER + ', ' + EXPEDITION_TEMPLATE_SELECT, area => {
+            scan();
+            const observer = new MutationObserver(scan);
+            observer.observe(area, { childList: true, subtree: true, characterData: true,
+                attributes: true, attributeFilter: ['value', 'data-value', 'hidden', 'disabled', 'rel'] });
+            return () => observer.disconnect();
+        });
+    }
+
+    function isExpeditionTemplateSelected(model) {
+        if (!model) return false;
+        const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
+        const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
+        if (!select && !trigger) return false;
+        if (select && (String(select.value) !== model.id ||
+            templateName(select.selectedOptions?.[0]?.textContent) !== model.name)) return false;
+        if (trigger) {
+            const id = trigger.getAttribute('data-value');
+            if ((id != null && id !== model.id) || templateName(trigger.textContent) !== model.name) return false;
+            if (!select && !id) return false;
+        }
+        return true;
+    }
+
+    async function waitForExpeditionModel(run) {
+        const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
+        let models = [];
+        do {
+            if (!getActiveRun(run.runId)) return null;
+            models = readExpeditionTemplates();
+            const model = resolveExpeditionTemplate(models, run.expeditionTemplate);
+            if (model) {
+                cacheExpeditionTemplates(models);
+                return model;
+            }
+            await delay(150);
+        } while (Date.now() < deadline);
+        cacheExpeditionTemplates(models);
+        const name = run.expeditionTemplate?.name || EXPEDITION_DEFAULT_NAME;
+        throw new Error('Modèle « ' + name + ' » absent ou ambigu. Choisissez le modèle dans la configuration Expédition V2.');
+    }
+
+    async function waitForExpeditionOption(run, model) {
+        const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
+        while (Date.now() < deadline) {
+            if (!getActiveRun(run.runId)) return null;
+            const options = expeditionDropdown()?.querySelectorAll('a[data-value]') || [];
+            const option = [...options].find(el => el.getAttribute('data-value') === model.id &&
+                templateName(el.textContent) === model.name && isElementVisible(el) && isElementClickable(el));
+            if (option) return option;
+            await delay(100);
+        }
+        throw new Error('Option « ' + model.name + ' » introuvable dans le menu de flotte.');
+    }
+
+    function expeditionSlotsNow() {
+        const slot = document.querySelector('#slots [data-tooltip-title*="expédition" i]') ||
+            document.querySelector(EXPEDITION_SLOTS_SELECTOR);
+        const text = String(slot?.innerText || slot?.textContent || '');
+        if (!/expédition/i.test(text + ' ' + (slot?.getAttribute?.('data-tooltip-title') || ''))) return null;
+        const match = text.match(/(\d+)\s*\/\s*(\d+)/);
+        if (!match || Number(match[2]) < 1 || Number(match[1]) > Number(match[2])) return null;
+        return { used: Number(match[1]), maximum: Number(match[2]), remaining: Number(match[2]) - Number(match[1]) };
+    }
+
+    function expeditionSnapshot() {
+        const slots = expeditionSlotsNow();
+        const total = document.querySelector(LIFEFORM_SLOT_USED_SELECTOR);
+        const value = String(total?.innerText || total?.textContent || '').trim();
+        const fleetUsed = /^\d+$/.test(value) ? Number(value) : null;
+        const notices = document.querySelectorAll?.(
+            '#galaxyContent .success, #galaxyContent .error, #fleetstatus, #galaxyMessages, #galaxy_messages, ' +
+            '#notifyContent, #notification, .ui-dialog-content, .message.success, .message.error, [role="alert"], [role="status"]'
+        ) || [];
+        const messages = [...notices].filter(isElementVisible).map(el => templateName(el.innerText)).filter(Boolean);
+        return { slots, fleetUsed, messages };
+    }
+
+    async function waitForExpeditionReceipt(run) {
+        const before = run.expeditionReceipt;
+        let previous = before?.messages || [];
+        let fleetAcknowledged = false;
+        while (before && getActiveRun(run.runId)) {
+            if (hasExpeditionV2StopText()) return 'limit';
+            const now = expeditionSnapshot();
+            const fresh = now.messages.filter(msg => !previous.includes(msg));
+            previous = now.messages;
+            if (fresh.some(msg => /impossible|insuffisant|aucun (?:slot|vaisseau)|pas assez|échec|erreur|refusé/i.test(msg))) {
+                throw new Error('Expédition V2 : envoi refusé par OGame. Vérifiez la flotte et les ressources.');
+            }
+            if (fresh.some(msg => /expédition (?:a (?:bien )?été |est )?(?:lancée|envoyée|en route)/iu.test(msg))) return 'sent';
+            if (before.slots && now.slots?.maximum === before.slots.maximum &&
+                now.slots.used === before.slots.used + 1) return 'sent';
+            // Un slot de flotte générique peut aussi être pris par une autre mission.
+            if (fresh.some(msg => FLEET_SENT_MESSAGE.test(msg))) fleetAcknowledged = true;
+            if (!before.slots && fleetAcknowledged && Number.isInteger(before.fleetUsed) &&
+                now.fleetUsed === before.fleetUsed + 1) {
+                return 'sent';
+            }
+            if (!Number.isFinite(before.deadline) || Date.now() >= before.deadline) break;
+            await delay(150);
+        }
+        if (!getActiveRun(run.runId)) return null;
+        throw new Error('Expédition V2 : envoi non confirmé. Vérifiez les mouvements de flotte avant de relancer.');
     }
 
     async function readExpeditionSlots(timeoutMs) {
@@ -9377,74 +9630,9 @@
         };
     }
 
-    async function waitUntilRendered({ quietMs, timeoutMs }) {
-        const startedAt = Date.now();
-        const deadline = startedAt + timeoutMs;
-
-        await waitForWindowLoad(deadline);
-        await waitForFonts(deadline);
-
-        let lastActivityAt = Date.now();
-        const noteActivity = () => {
-            lastActivityAt = Date.now();
-        };
-
-        const observer = new MutationObserver(noteActivity);
-        observer.observe(document.documentElement, {
-            subtree: true,
-            childList: true,
-            characterData: true,
-        });
-        window.addEventListener('load', noteActivity, true);
-        window.addEventListener('error', noteActivity, true);
-
-        let timedOut = false;
-        try {
-            while (true) {
-                const now = Date.now();
-                const imagesReady = getVisibleImages().every((image) => image.complete);
-                if (imagesReady && now - lastActivityAt >= quietMs) break;
-                if (now >= deadline) {
-                    timedOut = true;
-                    break;
-                }
-                await delay(Math.min(100, deadline - now));
-            }
-
-            await nextAnimationFrame();
-            await nextAnimationFrame();
-        } finally {
-            observer.disconnect();
-            window.removeEventListener('load', noteActivity, true);
-            window.removeEventListener('error', noteActivity, true);
-        }
-
-        return { timedOut, elapsedMs: Date.now() - startedAt };
-    }
-
-    function getVisibleImages() {
-        return Array.from(document.images).filter((image) => {
-            if (!image.currentSrc && !image.src) return false;
-            const rect = image.getBoundingClientRect();
-            return (
-                rect.width > 0 &&
-                rect.height > 0 &&
-                rect.bottom >= 0 &&
-                rect.right >= 0 &&
-                rect.top <= window.innerHeight &&
-                rect.left <= window.innerWidth
-            );
-        });
-    }
-
     function waitForWindowLoad(deadline) {
         if (document.readyState === 'complete') return Promise.resolve();
         return waitForEventOrDeadline(window, 'load', deadline);
-    }
-
-    async function waitForFonts(deadline) {
-        if (!document.fonts?.ready) return;
-        await raceWithDeadline(document.fonts.ready, deadline);
     }
 
     function waitForEventOrDeadline(target, eventName, deadline) {
@@ -9461,26 +9649,33 @@
         });
     }
 
-    function raceWithDeadline(promise, deadline) {
-        return Promise.race([
-            Promise.resolve(promise).catch(() => undefined),
-            delay(Math.max(0, deadline - Date.now())),
-        ]);
-    }
-
-    function waitForPageExit(timeoutMs) {
-        return new Promise((resolve) => {
-            let timerId;
-            const finish = (didExit) => {
+    // Retourne true uniquement pour une navigation. Une transition AJAX
+    // peut se poursuivre dès que le contrôle de l’étape suivante est visible.
+    function waitForPageExit(timeoutMs, nextSelector = '') {
+        return new Promise(resolve => {
+            let timerId, checkId;
+            const ready = () => {
+                const el = document.querySelector(nextSelector);
+                return el && isElementVisible(el) && isElementClickable(el) ? el : null;
+            };
+            const previous = nextSelector ? ready() : null;
+            const finish = didExit => {
                 window.removeEventListener('pagehide', onExit);
                 window.removeEventListener('beforeunload', onExit);
                 window.clearTimeout(timerId);
+                window.clearTimeout(checkId);
                 resolve(didExit);
+            };
+            const check = () => {
+                const next = ready();
+                if (next && next !== previous) finish(false);
+                else checkId = window.setTimeout(check, 80);
             };
             const onExit = () => finish(true);
             window.addEventListener('pagehide', onExit, { once: true });
             window.addEventListener('beforeunload', onExit, { once: true });
             timerId = window.setTimeout(() => finish(false), timeoutMs);
+            if (nextSelector) checkId = window.setTimeout(check, 40);
         });
     }
 
