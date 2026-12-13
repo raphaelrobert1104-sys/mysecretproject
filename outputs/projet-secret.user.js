@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.34
+// @version      6.23.35
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -22,7 +22,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.34';
+    const SCRIPT_VERSION = '6.23.35';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -108,6 +108,8 @@
     const LIFEFORM_DISCOVER_SELECTOR = '#discoverSystemBtn';
     const LIFEFORM_SLOT_USED_SELECTOR = '#slots #slotUsed';
     const LIFEFORM_SLOT_VALUE_SELECTOR = '#slots #slotValue';
+    const LIFEFORM_MAX_STALLED_ROUNDS = 3;
+    const LIFEFORM_MAX_ROUNDS = 100;
     const LIFEFORM_DIRECTIONS = {
         next: '#galaxyHeader > form > span.galaxy_icons.next.ipiHintable',
         prev: '#galaxyHeader > form > span.galaxy_icons.prev.ipiHintable',
@@ -138,6 +140,7 @@
     };
     const CONSTRUCTION_CONTINUE_SELECTOR = '#continueToFleet2 > span';
     const CONSTRUCTION_SEND_SELECTOR = '#sendFleet > span';
+    const FLEET_SENT_MESSAGE = /flotte (?:a (?:bien )?été |est )?(?:envoyée|expédiée)|envoi de la flotte (?:réussi|confirmé)/iu;
     const GHOST_SEND_ALL_SELECTOR = '#sendall';
     const GHOST_CONTINUE_SELECTOR = '#continueToFleet2 > span';
     const GHOST_POSITION_SELECTOR = '#position';
@@ -819,7 +822,7 @@
         if (startCoordinatesKey && startCoordinatesKey === targetKey) {
             throw new Error('La Page de départ fixe ne peut pas aussi être une coordonnée cible.');
         }
-        const targetUrl = createAttackFleetDispatchUrl(coordinates, ATTACK_NEW_TARGET_ORIGIN);
+        const targetUrl = createAttackFleetDispatchUrl(coordinates, attackOrigin());
         saveConfig(13, {
             links: [...config.links, targetUrl],
             startUrl: config.startUrl,
@@ -835,7 +838,7 @@
         if (!alreadyConfigured && config.links.length >= getProfileLinkLimit(13)) {
             throw new Error('La liste Attaques contient déjà 200 coordonnées.');
         }
-        const targetUrl = createAttackFleetDispatchUrl(coordinates, ATTACK_NEW_TARGET_ORIGIN);
+        const targetUrl = createAttackFleetDispatchUrl(coordinates, attackOrigin());
         const startCoordinatesKey = getAttackCoordinateKey(
             parseAttackCoordinatesFromUrl(config.startUrl)
         );
@@ -1050,7 +1053,7 @@
         status.classList.toggle('error', Boolean(isError));
     }
 
-    async function setOgameFleetSpeedPercent(speedPercent) {
+    async function setOgameFleetSpeedPercent(speedPercent, runId) {
         const percent = Number(speedPercent);
         if (!Number.isInteger(percent) || percent < 10 || percent > 100 || percent % 10 !== 0) {
             throw new Error(`Vitesse OGame invalide pour Ghost : ${speedPercent} %.`);
@@ -1069,8 +1072,10 @@
 
         const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
         while (!unsafeWindow?.fleetDispatcher && Date.now() < deadline) {
+            if (!getActiveRun(runId)) return;
             await delay(75);
         }
+        if (!getActiveRun(runId)) return;
         if (!unsafeWindow?.fleetDispatcher) {
             throw new Error('Le contrôleur de flotte OGame n’est pas prêt pour régler la vitesse Ghost.');
         }
@@ -2251,7 +2256,7 @@
                     </div>
                     <label class="repeat-row">
                         <input type="checkbox" class="repeat">
-                        Recommencer au premier lien après le dernier
+                        Recommencer après le dernier lien (Ressources seule, jusqu’à annulation)
                     </label>
                     <div class="combined-config">
                         <button type="button" class="combined-resources">Configurer<br>Ressources</button>
@@ -2354,7 +2359,7 @@
                         </div>
                     </div>
                     <div class="ghost-time-preview">Conversion automatique : <span class="ghost-time-value">—</span></div>
-                    <div class="ghost-origin-note">Départ fixe : <strong>6:109:15 (lune)</strong> · retour à cette lune · destination en position 16 · pré-calcul Hercules x2. Le jeu peut raccourcir la distance sur les systèmes vides/inactifs : Ghost recale donc le système sur l’heure de retour réelle affichée par OGame, à ±15 min avant l’envoi.</div>
+                    <div class="ghost-origin-note">Départ fixe : <strong>6:109:15 (lune)</strong> · retour à cette lune · destination en position 16 · pré-calcul x2. Le jeu peut raccourcir la distance sur les systèmes vides/inactifs : Ghost recale donc le système sur l’heure de retour réelle affichée par OGame, à ±15 min avant l’envoi.</div>
                     <div class="ghost-coordinate-suggestions" aria-live="polite">
                         <div class="ghost-coordinate-suggestion"><strong>Vitesse minimale</strong><span class="ghost-coordinate-100">Saisissez la vitesse du vaisseau et l’horaire pour calculer.</span></div>
                     </div>
@@ -2759,20 +2764,21 @@
 
         function updateGhostTimePreview() {
             const japanDateTime = normalizeGhostDateTime(refs.ghostJapanDateTime.value);
-            const franceDateTime = convertGhostJapanToFranceDateTime(japanDateTime);
+            const targetMs = ghostWallDateTimeToTimestamp(japanDateTime, GHOST_JAPAN_TIME_ZONE);
+            const franceDateTime = formatGhostTimestampInTimeZone(targetMs, GHOST_FRANCE_TIME_ZONE);
             refs.ghostDateTime.value = franceDateTime;
             refs.ghostTimeValue.textContent = franceDateTime
-                ? `${formatGhostDateTimeWithJapan(franceDateTime)} · ` +
+                ? `${formatGhostDateTimeWithJapan(targetMs)} · ` +
                   `${getGhostJapanFranceDifferenceHours(japanDateTime)} h de moins qu’au Japon`
                 : 'sélectionnez une date et une heure japonaises';
 
             const speed = Number(refs.ghostSlowestSpeed.value);
             const suggestion = Number.isFinite(speed) && speed > 0 && franceDateTime
-                ? calculateGhostCoordinateSuggestion(franceDateTime, speed)
+                ? calculateGhostCoordinateSuggestion(targetMs, speed)
                 : null;
             refs.ghostCoordinate100.textContent = formatGhostCoordinateSuggestion(
                 suggestion,
-                franceDateTime
+                targetMs
             );
         }
 
@@ -2785,7 +2791,8 @@
                 refs.ghostJapanDateTime.focus();
                 return;
             }
-            const franceDateTime = convertGhostJapanToFranceDateTime(japanDateTime);
+            const targetMs = ghostWallDateTimeToTimestamp(japanDateTime, GHOST_JAPAN_TIME_ZONE);
+            const franceDateTime = formatGhostTimestampInTimeZone(targetMs, GHOST_FRANCE_TIME_ZONE);
             if (!japanDateTime || !franceDateTime) {
                 refs.ghostJapanDateTime.focus();
                 return;
@@ -2796,7 +2803,7 @@
                 return;
             }
             const suggestedCoordinate = calculateGhostCoordinateSuggestion(
-                franceDateTime,
+                targetMs,
                 slowestShipSpeed
             );
             if (!suggestedCoordinate) {
@@ -2810,7 +2817,7 @@
             GM_setValue(GHOST_TIME_KEY, franceDateTime.slice(11, 16));
             GM_setValue(GHOST_SLOWEST_SPEED_KEY, slowestShipSpeed);
             closeGhostRunner();
-            void startGhostAutomation(franceDateTime, suggestedCoordinate);
+            void startGhostAutomation(targetMs, suggestedCoordinate);
         }
 
         function openConstructionRunner() {
@@ -3045,7 +3052,8 @@
                     left.coordinates.position - right.coordinates.position
                 );
 
-            refs.attackTargetsTotal.textContent = `${targets.length} / ${getProfileLinkLimit(13)}`;
+            refs.attackTargetsTotal.textContent =
+                `${new URL(attackOrigin()).hostname.split('.')[0]} · ${targets.length} / ${getProfileLinkLimit(13)}`;
             refs.attackTargetsList.replaceChildren();
             if (targets.length === 0) {
                 const empty = document.createElement('div');
@@ -3334,6 +3342,11 @@
                     return;
                 }
                 const config = getStoredConfig(13);
+                if (new URL(startUrl).origin !== attackOrigin()) {
+                    showError('La page de départ doit appartenir à l’univers ' + new URL(attackOrigin()).hostname + '.');
+                    refs.startUrl.focus();
+                    return;
+                }
                 const startCoordinatesKey = getAttackCoordinateKey(
                     parseAttackCoordinatesFromUrl(startUrl)
                 );
@@ -3732,6 +3745,7 @@
             activeRunId: '',
         });
         const ui = await ensureUi();
+        if (GM_getValue(ACTION_SEQUENCE_KEY, null)?.sequenceId !== sequenceId) return;
         ui.refresh();
         await startFromStoredConfiguration(profileId, { actionSequence: true });
         await associateQueuedActionWithCurrentRun(profileId);
@@ -3960,6 +3974,7 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(
             normalizedProfileId === 2 ? config.startUrl : links[initialLinkIndex],
@@ -4004,6 +4019,7 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[currentLinkIndex], true);
     }
@@ -4035,7 +4051,7 @@
                 if (!getActiveRun(runId)) return;
 
                 updateRun(runId, {
-                    phase: 'lifeform-discover',
+                    phase: 'lifeform-precheck',
                     lifeformPendingDelayMs: getRandomDelayMs(
                         LIFEFORM_DELAY_MIN_MS,
                         LIFEFORM_DELAY_MAX_MS
@@ -4114,9 +4130,10 @@
                     continue;
                 }
 
-                if (run.phase === 'lifeform-read-slots') {
+                if (run.phase === 'lifeform-precheck' || run.phase === 'lifeform-read-slots') {
+                    const precheck = run.phase === 'lifeform-precheck';
                     updateRun(runId, {
-                        message:
+                        message: precheck ? 'Forme de vie — vérification des places libres…' :
                             `Forme de vie — boucle ${run.lifeformLoopNumber} — ` +
                             'action 4/4 : lecture des slots…',
                     });
@@ -4132,7 +4149,7 @@
                             status: 'completed',
                             updatedAt: Date.now(),
                             message:
-                                `Forme de vie terminée après ${completedRun.lifeformLoopNumber} boucle(s) : ` +
+                                `Forme de vie terminée après ${precheck ? 0 : completedRun.lifeformLoopNumber} boucle(s) : ` +
                                 `${slots.used}/${slots.maximum} slots utilisés.`,
                         });
                         await clearThisTabRunId(runId);
@@ -4141,9 +4158,20 @@
                         return;
                     }
 
+                    const stalled = !precheck && slots.used <= run.lifeformMaxUsed
+                        ? (run.lifeformStalledRounds || 0) + 1 : 0;
+                    if (stalled >= LIFEFORM_MAX_STALLED_ROUNDS) {
+                        throw new Error(`Forme de vie : aucune progression depuis ${stalled} tours (${slots.used}/${slots.maximum}).`);
+                    }
+                    const nextLoop = precheck ? 1 : run.lifeformLoopNumber + 1;
+                    if (nextLoop > LIFEFORM_MAX_ROUNDS) {
+                        throw new Error(`Forme de vie : limite de ${LIFEFORM_MAX_ROUNDS} tours atteinte.`);
+                    }
                     updateRun(runId, {
                         phase: 'lifeform-discover',
-                        lifeformLoopNumber: run.lifeformLoopNumber + 1,
+                        lifeformLoopNumber: nextLoop,
+                        lifeformMaxUsed: Math.max(run.lifeformMaxUsed ?? 0, slots.used),
+                        lifeformStalledRounds: stalled,
                         lifeformPendingDelayMs: getRandomDelayMs(
                             LIFEFORM_DELAY_MIN_MS,
                             LIFEFORM_DELAY_MAX_MS
@@ -4151,7 +4179,7 @@
                         lifeformPendingDelayLabel: 'la lecture des slots',
                         message:
                             `Forme de vie — slots ${slots.used}/${slots.maximum}, ` +
-                            `démarrage de la boucle ${run.lifeformLoopNumber + 1}…`,
+                            `démarrage de la boucle ${nextLoop}…`,
                     });
                     refreshUi();
                     continue;
@@ -4219,6 +4247,7 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[0], true);
     }
@@ -4408,6 +4437,7 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[0], true);
     }
@@ -4734,17 +4764,16 @@
                     const activeRun = getActiveRun(runId);
                     if (!activeRun) return;
 
-                    sendButton.click();
+                    const completionDelay = Math.max(0, Math.floor(Number(activeRun.repatriationCompletionDelayMs) || 0));
                     updateRun(runId, {
                         phase: 'repatriation-completion-delay',
-                        repatriationPendingDelayMs: Math.max(
-                            0,
-                            Math.floor(Number(activeRun.repatriationCompletionDelayMs) || 0)
-                        ),
+                        repatriationPendingDelayMs: completionDelay,
+                        repatriationDelayUntil: Date.now() + completionDelay,
                         repatriationPendingDelayLabel: 'la fin de toutes les actions',
                         updatedAt: Date.now(),
-                        message: 'Rappatriement — envoi terminé, attente configurée avant la suite…',
+                        message: 'Rappatriement — envoi demandé, attente configurée avant la suite…',
                     });
+                    sendButton.click();
                     refreshUi();
                     continue;
                 }
@@ -4766,16 +4795,21 @@
         if (delayMs === 0) return true;
 
         const label = run.repatriationPendingDelayLabel || 'l’action précédente';
+        // Conserver l’échéance, même si la page est rechargée plusieurs fois pendant la pause.
+        const until = run.repatriationDelayUntil || (run.updatedAt ?? Date.now()) + delayMs;
+        const remaining = Math.max(0, until - Date.now());
         updateRun(runId, {
+            repatriationDelayUntil: until,
             message: label === 'la fin de toutes les actions'
-                ? `Rappatriement — attente configurée ${(delayMs / 1000).toFixed(0)} s après la fin des actions…`
+                ? `Rappatriement — encore ${Math.ceil(remaining / 1000)} s avant la suite…`
                 : `Rappatriement — attente aléatoire ${(delayMs / 1000).toFixed(2)} s après ${label}…`,
         });
         refreshUi();
-        await delay(delayMs);
+        if (remaining > 0) await delay(remaining);
         if (!getActiveRun(runId)) return false;
 
         updateRun(runId, {
+            repatriationDelayUntil: 0,
             repatriationPendingDelayMs: 0,
             repatriationPendingDelayLabel: '',
         });
@@ -4969,6 +5003,7 @@
             message: 'Action 1/3 : ouverture du lien 1/13…',
         });
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[0], true);
     }
@@ -5099,6 +5134,7 @@
             combinedKind: typeof options.combinedKind === 'string' ? options.combinedKind : '',
             nextProfileId: null,
             phase: 'attack-open-start',
+            attackOrigin: attackOrigin(),
             currentLinkIndex: 0,
             attackCurrentUrl: '',
             attackCounterIncremented: false,
@@ -5113,6 +5149,7 @@
             message: 'Attaques — chargement de la Page de départ fixe…',
         });
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.startUrl, true);
     }
@@ -5121,6 +5158,10 @@
         try {
             let run = getActiveRun(runId);
             if (!run || run.profileId !== 13) return;
+            if ((run.attackOrigin && run.attackOrigin !== window.location.origin) ||
+                (run.attackCurrentUrl && new URL(run.attackCurrentUrl).origin !== attackOrigin())) {
+                throw new Error('Attaques interrompues : changement d’univers détecté.');
+            }
 
             let config = getStoredConfig(13);
             if (!config.startUrl || config.links.length === 0) {
@@ -5515,7 +5556,7 @@
         await completeQueuedAction(runId);
     }
 
-    async function startGhostAutomation(selectedDateTime = '', suggestedCoordinate = null) {
+    async function startGhostAutomation(ghostTargetTimestamp, suggestedCoordinate) {
         const config = getStoredConfig(8);
         if (config.links.length !== 1) {
             const ui = await ensureUi();
@@ -5525,8 +5566,7 @@
             return;
         }
 
-        const ghostTargetDateTime = normalizeGhostDateTime(selectedDateTime) ||
-            getStoredGhostDateTimeValue();
+        const ghostTargetDateTime = formatGhostTimestampInTimeZone(ghostTargetTimestamp, GHOST_FRANCE_TIME_ZONE);
         if (!suggestedCoordinate || !Number.isSafeInteger(suggestedCoordinate.system)) {
             throw new Error('La coordonnée système proposée pour Ghost est invalide.');
         }
@@ -5544,6 +5584,7 @@
             currentLinkIndex: 0,
             ghostTime,
             ghostTargetDateTime,
+            ghostTargetTimestamp,
             ghostSuggestedCoordinate: {
                 galaxy: suggestedCoordinate.galaxy,
                 system: suggestedCoordinate.system,
@@ -5558,12 +5599,14 @@
             updatedAt: now,
             message:
                 `Ghost — action 1/6 : ouverture de l’URL configurée ` +
-                `(cible ${formatGhostDateTimeWithJapan(ghostTargetDateTime)})…`,
+                `(cible ${formatGhostDateTimeWithJapan(ghostTargetTimestamp)})…`,
         };
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         await associateQueuedActionWithCurrentRun(8);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[0], true);
     }
@@ -5761,7 +5804,7 @@
                     // Migrate runs saved by older versions to the direct system
                     // entry; existing live-search phases remain resumable below.
                     const suggestedCoordinate = calculateGhostCoordinateSuggestion(
-                        run.ghostTargetDateTime,
+                        getGhostTargetMs(run),
                         getStoredGhostSlowestSpeed()
                     );
                     if (!suggestedCoordinate) {
@@ -5802,12 +5845,7 @@
                     });
                     if (!getActiveRun(runId)) return;
                     setFormControlValue(systemInput, String(system));
-                    const estimatedReturnTime = formatGhostDateTimeWithJapan(
-                        formatGhostTimestampInTimeZone(
-                            Number(coordinate.returnTimestamp),
-                            GHOST_FRANCE_TIME_ZONE
-                        )
-                    );
+                    const estimatedReturnTime = formatGhostDateTimeWithJapan(coordinate.returnTimestamp);
                     updateRun(runId, {
                         phase: 'ghost-set-speed',
                         ghostMatchedSystem: system,
@@ -5833,7 +5871,7 @@
                         message: `Ghost — action 5/6 : régler la vitesse de flotte à ${speedPercent} %…`,
                     });
                     refreshUi();
-                    await setOgameFleetSpeedPercent(speedPercent);
+                    await setOgameFleetSpeedPercent(speedPercent, runId);
                     if (!getActiveRun(runId)) return;
 
                     updateRun(runId, {
@@ -5852,7 +5890,7 @@
                 if (run.phase === 'ghost-verify-return') {
                     const returnTime = await readGhostReturnTime(ELEMENT_TIMEOUT_MS);
                     const returnMs = parseGhostReturnTimeMs(returnTime);
-                    const targetMs = parseGhostTargetDateTimeMs(run.ghostTargetDateTime);
+                    const targetMs = getGhostTargetMs(run);
                     if (!Number.isFinite(returnMs) || !Number.isFinite(targetMs)) {
                         throw new Error(`Ghost ne peut pas lire l’heure de retour calculée par OGame : « ${formatGhostReturnTimeWithJapan(returnTime)} ».`);
                     }
@@ -5887,7 +5925,7 @@
                         ghostPendingDelayLabel: `la lecture du retour ${formatGhostReturnTimeWithJapan(returnTime)}`,
                             message:
                                 `Ghost — le retour calculé par OGame est ${formatGhostReturnTimeWithJapan(returnTime)}, ` +
-                                `à plus de 15 minutes de la cible ${formatGhostDateTimeWithJapan(run.ghostTargetDateTime)}. ` +
+                                `à plus de 15 minutes de la cible ${formatGhostDateTimeWithJapan(getGhostTargetMs(run))}. ` +
                                 'Correction du système selon le temps réel du jeu…',
                         });
                         refreshUi();
@@ -5904,7 +5942,7 @@
                         ghostPendingDelayLabel: `la vérification du retour affiché par OGame (${formatGhostReturnTimeWithJapan(returnTime)})`,
                         message:
                             `Ghost — OGame confirme un retour à ${formatGhostReturnTimeWithJapan(returnTime)} ` +
-                            `(${run.ghostSpeedPercent} %, cible ${formatGhostDateTimeWithJapan(run.ghostTargetDateTime)}).`,
+                            `(${run.ghostSpeedPercent} %, cible ${formatGhostDateTimeWithJapan(getGhostTargetMs(run))}).`,
                     });
                     refreshUi();
                     continue;
@@ -5918,7 +5956,7 @@
                     const returnTime = await readGhostReturnTime(ELEMENT_TIMEOUT_MS);
                     const activeRun = getActiveRun(runId);
                     if (!activeRun) return;
-                    const targetMs = parseGhostTargetDateTimeMs(activeRun.ghostTargetDateTime);
+                    const targetMs = getGhostTargetMs(activeRun);
                     const returnMs = parseGhostReturnTimeMs(returnTime);
                     if (!Number.isFinite(targetMs) || !Number.isFinite(returnMs)) {
                         throw new Error(
@@ -5975,7 +6013,7 @@
                 }
 
                 if (run.phase === 'ghost-search-system') {
-                    const targetMs = parseGhostTargetDateTimeMs(run.ghostTargetDateTime);
+                    const targetMs = getGhostTargetMs(run);
                     if (!Number.isFinite(targetMs)) {
                         throw new Error('La date et l’heure cibles de Ghost sont invalides.');
                     }
@@ -6044,7 +6082,7 @@
                         ELEMENT_TIMEOUT_MS
                     );
                     const returnMs = parseGhostReturnTimeMs(returnTime);
-                    const targetMs = parseGhostTargetDateTimeMs(run.ghostTargetDateTime);
+                    const targetMs = getGhostTargetMs(run);
                     if (!Number.isFinite(returnMs) || !Number.isFinite(targetMs)) {
                         throw new Error(`Impossible d’interpréter l’heure de retour « ${formatGhostReturnTimeWithJapan(returnTime)} ».`);
                     }
@@ -6132,6 +6170,11 @@
                     const activeRun = getActiveRun(runId);
                     if (!activeRun) return;
 
+                    const finalReturn = parseGhostReturnTimeMs(await readGhostReturnTime(ELEMENT_TIMEOUT_MS));
+                    if (!getActiveRun(runId)) return;
+                    if (!isGhostReturnWithinTolerance(finalReturn, getGhostTargetMs(activeRun))) {
+                        throw new Error('Ghost : heure de retour non vérifiable ou hors ±15 min. Aucun envoi.');
+                    }
                     sendFleetButton.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                     sendFleetButton.click();
                     GM_setValue(RUN_KEY, {
@@ -6190,11 +6233,7 @@
             : GHOST_SLOWEST_SPEED_DEFAULT;
     }
 
-    function calculateGhostCoordinateSuggestion(targetFranceDateTime, slowestShipSpeed) {
-        const targetTimestamp = ghostWallDateTimeToTimestamp(
-            targetFranceDateTime,
-            GHOST_FRANCE_TIME_ZONE
-        );
+    function calculateGhostCoordinateSuggestion(targetTimestamp, slowestShipSpeed) {
         const now = Date.now();
         if (!Number.isFinite(targetTimestamp) || targetTimestamp <= now ||
             !Number.isFinite(slowestShipSpeed) || slowestShipSpeed <= 0) {
@@ -6257,23 +6296,13 @@
         ) / GHOST_UNIVERSE_SPEED);
     }
 
-    function formatGhostCoordinateSuggestion(suggestion, targetFranceDateTime) {
+    function formatGhostCoordinateSuggestion(suggestion, targetTimestamp) {
         if (!suggestion) {
             return 'Pas de proposition : cible passée ou données invalides.';
         }
         const coordinate = `${suggestion.galaxy}:${suggestion.system}:${suggestion.position}`;
-        const returnTime = formatGhostDateTimeWithJapan(
-            formatGhostTimestampInTimeZone(
-                suggestion.returnTimestamp,
-                GHOST_FRANCE_TIME_ZONE
-            )
-        );
-        const signedMinutes = Math.round(
-            (suggestion.returnTimestamp - ghostWallDateTimeToTimestamp(
-                targetFranceDateTime,
-                GHOST_FRANCE_TIME_ZONE
-            )) / 60_000
-        );
+        const returnTime = formatGhostDateTimeWithJapan(suggestion.returnTimestamp);
+        const signedMinutes = Math.round((suggestion.returnTimestamp - targetTimestamp) / 60_000);
         const delta = `${signedMinutes >= 0 ? '+' : ''}${signedMinutes} min`;
         const speed = Number.isFinite(Number(suggestion.speedPercent))
             ? `${suggestion.speedPercent} %`
@@ -6326,14 +6355,6 @@
         }
 
         return franceNow;
-    }
-
-    function convertGhostJapanToFranceDateTime(japanDateTime) {
-        return convertGhostDateTimeBetweenZones(
-            japanDateTime,
-            GHOST_JAPAN_TIME_ZONE,
-            GHOST_FRANCE_TIME_ZONE
-        );
     }
 
     function convertGhostDateTimeBetweenZones(value, sourceTimeZone, targetTimeZone) {
@@ -6482,24 +6503,36 @@
         return `${String(parts.hour).padStart(2, '0')}h${String(parts.minute).padStart(2, '0')}`;
     }
 
-    function formatGhostDateTimeWithJapan(value) {
-        const normalized = normalizeGhostDateTime(value);
-        if (!normalized) return formatGhostDateTime(value);
-        const timestamp = ghostWallDateTimeToTimestamp(normalized, GHOST_FRANCE_TIME_ZONE);
+    function formatGhostDateTimeWithJapan(timestamp) {
+        if (!Number.isFinite(timestamp)) return 'date et heure non définies';
+        const normalized = formatGhostTimestampInTimeZone(timestamp, GHOST_FRANCE_TIME_ZONE);
         const japanTime = formatGhostTimeInZone(timestamp, GHOST_JAPAN_TIME_ZONE);
         return `${formatGhostDateTime(normalized)} (${japanTime} au Japon)`;
     }
 
-    function formatGhostReturnTimeWithJapan(value) {
-        const timestamp = parseGhostReturnTimeMs(value);
+    function formatGhostReturnTimeWithJapan(value, timestamp = parseGhostReturnTimeMs(value)) {
         const japanTime = formatGhostTimeInZone(timestamp, GHOST_JAPAN_TIME_ZONE);
         return japanTime ? `${String(value)} (${japanTime} au Japon)` : String(value || 'heure inconnue');
     }
 
-    function parseGhostTargetDateTimeMs(value) {
-        const normalized = normalizeGhostDateTime(value);
-        if (!normalized) return Number.NaN;
-        return ghostWallDateTimeToTimestamp(normalized, GHOST_FRANCE_TIME_ZONE);
+    // Le 02h30 de Paris existe deux fois en octobre. Conserver l’instant choisi
+    // au Japon ; ne jamais le reconstituer depuis l’heure française affichée.
+    function getGhostTargetMs(run) {
+        if (Number.isFinite(run.ghostTargetTimestamp)) return run.ghostTargetTimestamp;
+        const legacy = run.ghostTargetDateTime || getStoredGhostDateTimeValue();
+        const japan = GM_getValue(GHOST_JAPAN_DATETIME_KEY, '');
+        const original = ghostWallDateTimeToTimestamp(japan, GHOST_JAPAN_TIME_ZONE);
+        if (Number.isFinite(original) &&
+            formatGhostTimestampInTimeZone(original, GHOST_FRANCE_TIME_ZONE) === legacy) return original;
+        const candidates = ghostFranceInstants(legacy);
+        return candidates.length === 1 ? candidates[0] : Number.NaN;
+    }
+
+    function ghostFranceInstants(wallTime) {
+        const ms = ghostWallDateTimeToTimestamp(wallTime, GHOST_FRANCE_TIME_ZONE);
+        if (!Number.isFinite(ms)) return [];
+        return [ms - 3600000, ms, ms + 3600000].filter(candidate =>
+            formatGhostTimestampInTimeZone(candidate, GHOST_FRANCE_TIME_ZONE) === wallTime);
     }
 
     function parseGhostReturnTimeMs(value) {
@@ -6521,13 +6554,20 @@
             String(minute).padStart(2, '0')
         );
         if (!franceWallTime || second > 59) return Number.NaN;
-        const franceTimestamp = ghostWallDateTimeToTimestamp(
-            franceWallTime,
-            GHOST_FRANCE_TIME_ZONE
-        );
-        return Number.isFinite(franceTimestamp)
-            ? franceTimestamp + second * 1000
-            : Number.NaN;
+        const candidates = ghostFranceInstants(franceWallTime).map(ms => ms + second * 1000);
+        if (candidates.length < 2) return candidates[0] ?? Number.NaN;
+
+        // Ne pas choisir le retour le plus proche de l’objectif : ce serait
+        // valider à tort un vol décalé d’une heure. Vérifier la durée aller du jeu.
+        const duration = document.querySelector('#duration')?.textContent?.trim();
+        const parts = /^(\d+):([0-5]\d):([0-5]\d)$/.exec(duration || '');
+        if (parts) {
+            const seconds = Number(parts[1]) * 3600 + Number(parts[2]) * 60 + Number(parts[3]);
+            const expected = Date.now() + seconds * 2000;
+            const matched = candidates.find(ms => Math.abs(ms - expected) <= 120000);
+            if (matched !== undefined) return matched;
+        }
+        throw new Error('Ghost : heure de retour ambiguë au passage à l’heure d’hiver. Durée du vol non vérifiable, aucun envoi.');
     }
 
     function isGhostReturnWithinTolerance(returnMs, targetMs) {
@@ -6830,7 +6870,7 @@
         const differenceMinutes = Math.abs(nearest.returnMs - targetMs) / 60000;
         return new Error(
             `Aucun système testé n’atteint la plage de ±15 minutes. Meilleur résultat : ` +
-            `système ${nearest.system}, retour ${formatGhostReturnTimeWithJapan(nearest.returnTime)}, écart ` +
+            `système ${nearest.system}, retour ${formatGhostReturnTimeWithJapan(nearest.returnTime, nearest.returnMs)}, écart ` +
             `${differenceMinutes.toFixed(1)} minute(s).`
         );
     }
@@ -6839,7 +6879,7 @@
         const run = getActiveRun(runId);
         if (!run) return;
         const differenceMinutes = Math.abs(
-            sample.returnMs - parseGhostTargetDateTimeMs(run.ghostTargetDateTime)
+            sample.returnMs - getGhostTargetMs(run)
         ) / 60000;
         updateRun(runId, {
             phase: 'ghost-load-all-resources',
@@ -6853,9 +6893,9 @@
             ghostPendingDelayLabel: 'la fin de la triangulation du système',
             message:
                 `Ghost — action 5/6 terminée : système ${sample.system} retenu, ` +
-                `retour ${formatGhostReturnTimeWithJapan(sample.returnTime)}, ` +
+                `retour ${formatGhostReturnTimeWithJapan(sample.returnTime, sample.returnMs)}, ` +
                 `écart ${differenceMinutes.toFixed(1)} minute(s) avec la cible ` +
-                `${formatGhostDateTimeWithJapan(run.ghostTargetDateTime)}. ` +
+                `${formatGhostDateTimeWithJapan(getGhostTargetMs(run))}. ` +
                 'Courte pause avant le chargement des ressources.',
         });
         refreshUi();
@@ -6906,6 +6946,7 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[0], true);
     }
@@ -7141,6 +7182,10 @@
                     });
                     if (!getActiveRun(runId)) return;
 
+                    if (hasExpeditionV2StopText()) {
+                        await completeExpeditionV2(runId);
+                        return;
+                    }
                     const nextLaunchCount = launchCount + 1;
                     updateRun(runId, {
                         expeditionV2LaunchCount: nextLaunchCount,
@@ -7149,7 +7194,7 @@
                         expeditionV2PendingDelayLabel: '',
                         expeditionV2PendingDelayPosition: '',
                         message:
-                            `Expédition V2 — ${nextLaunchCount} expédition(s) lancée(s), ` +
+                            `Expédition V2 — ${nextLaunchCount} tentative(s) d’envoi, ` +
                             'recherche du message d’arrêt…',
                     });
                     refreshUi();
@@ -7193,12 +7238,22 @@
     }
 
     function hasExpeditionV2StopText() {
-        const pageText = String(document.body?.textContent || document.documentElement?.textContent || '')
-            .normalize('NFC')
-            .replace(/[’']/g, '`')
-            .replace(/\s+/g, ' ')
-            .toLocaleLowerCase('fr-FR');
-        return pageText.includes(EXPEDITION_V2_STOP_TEXT);
+        return hasVisibleGameText(/trop d[`’']expéditions simultanées/iu);
+    }
+
+    // innerText exclut les messages en display:none. Vérifier aussi les notifications
+    // qui restent dans la page avec une opacité nulle après leur disparition.
+    function hasVisibleGameText(pattern) {
+        const matches = (node) => pattern.test(String(node?.innerText || '').normalize('NFC').replace(/\s+/g, ' '));
+        if (!matches(document.body)) return false;
+        function search(node) {
+            const style = window.getComputedStyle(node);
+            if (node.hidden || node.getAttribute('aria-hidden') === 'true' ||
+                style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+            const children = [...node.children].filter(matches);
+            return children.length ? children.some(search) : isElementVisible(node);
+        }
+        return search(document.body);
     }
 
     async function completeExpeditionV2(runId) {
@@ -7263,7 +7318,7 @@
             updatedAt: Date.now(),
             message:
                 `Expédition V2 terminée après ${Math.max(0, Number(run.expeditionV2LaunchCount) || 0)} ` +
-                'lancement(s) : le message d’arrêt a été détecté.',
+                'tentative(s) : le message d’arrêt a été détecté.',
         });
         await clearThisTabRunId(runId);
         refreshUi();
@@ -7383,6 +7438,7 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
+        if (!getActiveRun(runId)) return;
         refreshUi();
         await resumeConstructionAutomation(runId);
     }
@@ -7522,6 +7578,7 @@
                     setFormControlValue(input, String(currentOrder.transporterCount));
                     updateRun(runId, {
                         phase: 'construction-continue',
+                        constructionSlotsBefore: readFleetSlotsNow()?.used ?? null,
                         constructionPendingDelayMs: getRandomDelayMs(
                             500,
                             1500
@@ -7652,6 +7709,23 @@
                         timeoutMs: ELEMENT_TIMEOUT_MS,
                         clickable: true,
                     });
+                    if (!getActiveRun(runId)) return;
+                    // Cette phase survit à une navigation : ne jamais rejouer un envoi incertain.
+                    updateRun(runId, {
+                        phase: 'construction-confirm-send',
+                        constructionSlotsBefore: readFleetSlotsNow()?.used ?? run.constructionSlotsBefore ?? null,
+                        constructionHadSuccess: hasVisibleGameText(FLEET_SENT_MESSAGE),
+                        constructionSendOrigin: window.location.origin,
+                        constructionSendDeadline: Date.now() + ELEMENT_TIMEOUT_MS,
+                        message: `Constructions — ligne ${orderIndex + 1}/${orders.length} : confirmation en attente…`,
+                    });
+                    sendButton.click();
+                    refreshUi();
+                    continue;
+                }
+
+                if (run.phase === 'construction-confirm-send') {
+                    if (!(await waitForConstructionSend(run))) return;
                     const activeRun = getActiveRun(runId);
                     if (!activeRun) return;
 
@@ -7665,7 +7739,6 @@
                             );
                         }
 
-                        const pageExitPromise = waitForPageExit(3000);
                         GM_setValue(RUN_KEY, {
                             ...activeRun,
                             phase: 'construction-before-loading-page',
@@ -7692,9 +7765,6 @@
                                 'avec la Page de chargement.',
                         });
                         refreshUi();
-                        sendButton.click();
-                        const pageExited = await pageExitPromise;
-                        if (pageExited) return;
                         continue;
                     }
 
@@ -7709,7 +7779,6 @@
                     });
                     void clearThisTabRunId(runId);
                     refreshUi();
-                    sendButton.click();
                     await completeQueuedAction(runId);
                     return;
                 }
@@ -7719,6 +7788,21 @@
         } catch (error) {
             await failRun(runId, error instanceof Error ? error.message : String(error), error);
         }
+    }
+
+    async function waitForConstructionSend(run) {
+        while (getActiveRun(run.runId) && window.location.origin === run.constructionSendOrigin) {
+            if (!run.constructionHadSuccess && hasVisibleGameText(FLEET_SENT_MESSAGE)) return true;
+            const slots = readFleetSlotsNow();
+            if (Number.isInteger(run.constructionSlotsBefore) && slots?.used > run.constructionSlotsBefore) {
+                const send = document.querySelector('#sendFleet');
+                if (!send || !isElementVisible(send)) return true;
+            }
+            if (!Number.isFinite(run.constructionSendDeadline) || Date.now() >= run.constructionSendDeadline) break;
+            await delay(100);
+        }
+        if (!getActiveRun(run.runId)) return false;
+        throw new Error(`Constructions — ligne ${run.constructionOrderIndex + 1} : envoi non confirmé. Vérifiez les mouvements de flotte avant de relancer.`);
     }
 
     async function pauseConstructionForMissingActions(runId, message) {
@@ -7766,7 +7850,7 @@
         }
 
         const tabRunId = await getThisTabRunId();
-        if (tabRunId !== run.runId) {
+        if (tabRunId !== run.runId || !getActiveRun(run.runId)) {
             return;
         }
 
@@ -8093,7 +8177,7 @@
 
             // Enregistrer l'action suivante avant le clic permet de reprendre
             // correctement après une navigation ou un rechargement de page.
-            advanceStep(runId, stepIndex);
+            if (!advanceStep(runId, stepIndex)) return true;
             const waitsForPage = step.waitAfter === 'page';
             const pageExitPromise = waitsForPage ? waitForPageExit(3000) : null;
             const clickCount = Math.max(1, Math.floor(Number(step.clickCount) || 1));
@@ -8120,6 +8204,7 @@
                         await delay(clickIntervalMs);
                     }
 
+                    if (!getActiveRun(runId)) return true;
                     if (!element.isConnected) {
                         try {
                             element = await waitForElement(step.selector, {
@@ -8143,6 +8228,7 @@
                         `${step.name || step.selector}`,
                     element
                 );
+                if (!getActiveRun(runId)) return true;
                 element.click();
             }
 
@@ -8309,7 +8395,10 @@
             return;
         }
 
-        if (config.repeat && !run.combinedMode && !run.actionSequence) {
+        const sequence = GM_getValue(ACTION_SEQUENCE_KEY, null);
+        const standalone = !run.actionSequence ||
+            (sequence?.actions?.length === 1 && sequence.actions[0] === 1);
+        if (config.repeat && !run.combinedMode && standalone) {
             updateRun(runId, {
                 phase: 'open-link',
                 currentLinkIndex: 0,
@@ -8321,7 +8410,7 @@
                     'ouverture du premier lien…',
             });
             refreshUi();
-            navigateToUrl(config.links[0], false);
+            navigateToUrl(config.links[0], true);
             return;
         }
 
@@ -8398,8 +8487,8 @@
     }
 
     async function failRun(runId, message, error) {
-        const run = getRunState();
-        if (run.runId !== runId) return;
+        const run = getActiveRun(runId);
+        if (!run) return;
 
         GM_deleteValue(ACTION_SEQUENCE_KEY);
         GM_setValue(RUN_KEY, {
@@ -8555,6 +8644,7 @@
                 'lifeform-open-link': 'Action 1/4 — charger l’URL choisie',
                 'lifeform-discover': 'Action 2/4 — cliquer sur Découverte',
                 'lifeform-direction': `Action 3/4 — direction ${directionLabel}`,
+                'lifeform-precheck': 'Action 1/4 — vérifier les places libres',
                 'lifeform-read-slots': 'Action 4/4 — lire les slots',
             };
             actionLabel = labels[run.phase] || `Phase inconnue : ${run.phase}`;
@@ -8606,7 +8696,7 @@
                 'expedition-v2-select-expe': `Étape 3/4 — cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})`,
                 'expedition-v2-confirm-expe': 'Étape 3/4 — confirmer le modèle EXPE',
                 'expedition-v2-expeditions':
-                    `Étape 4/4 — ${launchCount} lancement(s), attente du message d’arrêt`,
+                    `Étape 4/4 — ${launchCount} tentative(s), attente du message d’arrêt`,
                 'expedition-v2-completed': 'Expédition V2 terminée',
             };
             actionLabel = labels[run.phase] || `Phase inconnue : ${run.phase}`;
@@ -8655,9 +8745,12 @@
         if (run.status !== 'running') {
             actionLabel = `État : ${run.status}`;
         } else if (Number(run.repatriationPendingDelayMs) > 0) {
+            const remaining = run.repatriationDelayUntil
+                ? Math.max(0, run.repatriationDelayUntil - Date.now())
+                : Number(run.repatriationPendingDelayMs);
             actionLabel =
                 `Pause après ${run.repatriationPendingDelayLabel || 'l’action précédente'} — ` +
-                `${(Number(run.repatriationPendingDelayMs) / 1000).toFixed(2)} s`;
+                `${(remaining / 1000).toFixed(2)} s`;
         } else {
             const fieldIndex = Math.min(
                 REPATRIATION_FLEET_FIELDS.length,
@@ -8782,7 +8875,7 @@
         }
 
         const targetDateTime = formatGhostDateTimeWithJapan(
-            run.ghostTargetDateTime || getStoredGhostDateTimeValue()
+            getGhostTargetMs(run)
         );
         const suggested = run.ghostSuggestedCoordinate;
         const suggestedCoordinate = suggested &&
@@ -8828,6 +8921,7 @@
                 'construction-wait-send-page': 'Action 5/7 — charger la page des ressources',
                 'construction-fill-resources': 'Action 6/7 — saisir R1, R2 et R3',
                 'construction-send': 'Action 7/7 — cliquer sur Envoyer',
+                'construction-confirm-send': 'Action 7/7 — vérifier l’envoi',
                 'construction-completed': 'Constructions terminée',
             };
             actionLabel = labels[run.phase] || `Phase inconnue : ${run.phase}`;
@@ -8857,7 +8951,9 @@
 
     function getStoredConfig(profileId = 1) {
         const normalizedProfileId = normalizeProfileId(profileId);
-        const stored = GM_getValue(CONFIG_KEYS[normalizedProfileId], null);
+        const stored = normalizedProfileId === 13
+            ? readAttackStorage()
+            : GM_getValue(CONFIG_KEYS[normalizedProfileId], null);
         if (!stored || typeof stored !== 'object') {
             return {
                 links: [],
@@ -8963,17 +9059,23 @@
         }
         if (normalizedProfileId === 13) {
             const links = normalizeAttackTargetLinks(config.links).slice(0, getProfileLinkLimit(13));
-            const stored = GM_getValue(CONFIG_KEYS[13], null);
+            const origin = attackOrigin();
+            const startUrl = validateHttpUrl(config.startUrl) || '';
+            if ((startUrl && new URL(startUrl).origin !== origin) ||
+                links.some(url => new URL(url).origin !== origin)) {
+                throw new Error('Attaques : les liens doivent appartenir au même univers.');
+            }
+            const stored = readAttackStorage();
             const previousLinks = stored && Array.isArray(stored.links) ? stored.links : [];
             const sourceCounters = config.attackCounters && typeof config.attackCounters === 'object'
                 ? config.attackCounters
                 : stored && typeof stored === 'object'
                   ? stored.attackCounters
                   : {};
-            GM_setValue(CONFIG_KEYS[13], {
+            GM_setValue(attackConfigKey(origin), {
                 links,
                 repeat: false,
-                startUrl: validateHttpUrl(config.startUrl) || '',
+                startUrl,
                 smallVehicleCount: 6400,
                 attackCounters: normalizeAttackCounters(links, sourceCounters, previousLinks),
             });
@@ -9057,9 +9159,37 @@
         return url.href;
     }
 
+    function attackOrigin() {
+        const origin = window.location.origin;
+        return /^https:\/\/s\d+-[a-z0-9-]+\.ogame\.gameforge\.com$/i.test(origin)
+            ? origin : ATTACK_NEW_TARGET_ORIGIN;
+    }
+
+    function attackConfigKey(origin) {
+        return CONFIG_KEYS[13] + ':' + origin;
+    }
+
+    function readAttackStorage() {
+        const origin = attackOrigin();
+        // Migration paresseuse : ne jamais écraser la liste commune d’origine.
+        const scoped = GM_getValue(attackConfigKey(origin), null);
+        if (scoped) return scoped;
+        const legacy = GM_getValue(CONFIG_KEYS[13], null);
+        if (!legacy) return null;
+        const matches = (url) => validateHttpUrl(url) && new URL(url).origin === origin;
+        return {
+            links: Array.isArray(legacy.links) ? legacy.links.filter(matches) : [],
+            startUrl: matches(legacy.startUrl) ? legacy.startUrl : '',
+            attackCounters: legacy.attackCounters,
+        };
+    }
+
     function getAttackTargetIdentity(value) {
         const coordinates = parseAttackCoordinatesFromUrl(value);
-        if (coordinates) return `coord:${getAttackCoordinateKey(coordinates)}`;
+        if (coordinates) {
+            const origin = new URL(value, window.location.href).origin;
+            return `coord:${origin}:${getAttackCoordinateKey(coordinates)}`;
+        }
         try {
             return `url:${new URL(String(value || ''), window.location.href).href}`;
         } catch {
@@ -9569,25 +9699,21 @@
         );
     }
 
+    function readFleetSlotsNow() {
+        const element = document.querySelector(ATTACK_FLEET_SLOTS_SELECTOR);
+        const match = String(element?.innerText || element?.textContent || '').match(/(\d+)\s*\/\s*(\d+)/);
+        if (!match) return null;
+        const used = Number(match[1]);
+        const maximum = Number(match[2]);
+        return Number.isSafeInteger(used) && Number.isSafeInteger(maximum) && maximum > 0 && used <= maximum
+            ? { used, maximum, remaining: maximum - used } : null;
+    }
+
     async function readAttackFleetSlots(timeoutMs) {
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
-            const element = document.querySelector(ATTACK_FLEET_SLOTS_SELECTOR);
-            const text = element ? String(element.innerText || element.textContent || '') : '';
-            const match = text.match(/(\d+)\s*\/\s*(\d+)/);
-            if (match) {
-                const used = Number(match[1]);
-                const maximum = Number(match[2]);
-                if (
-                    Number.isInteger(used) &&
-                    Number.isInteger(maximum) &&
-                    maximum > 0 &&
-                    used >= 0 &&
-                    used <= maximum
-                ) {
-                    return { used, maximum, remaining: maximum - used };
-                }
-            }
+            const slots = readFleetSlotsNow();
+            if (slots) return slots;
             await delay(75);
         }
         throw new Error(
@@ -9607,15 +9733,15 @@
             const valueText = valueElement
                 ? String(valueElement.innerText || valueElement.textContent || '').trim()
                 : '';
-            const used = Number(usedText.replace(/[^\d]/g, ''));
-            const maximum = Number(valueText.replace(/[^\d]/g, ''));
+            const used = Number(usedText);
+            const maximum = Number(valueText);
 
             if (
-                usedText &&
-                valueText &&
+                /^\d+$/.test(usedText) &&
+                /^\d+$/.test(valueText) &&
                 Number.isSafeInteger(used) &&
                 Number.isSafeInteger(maximum) &&
-                maximum >= 0 &&
+                maximum > 0 &&
                 used >= 0 &&
                 used <= maximum
             ) {

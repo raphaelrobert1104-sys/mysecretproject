@@ -24,7 +24,7 @@ const testSource = source.replace(bootstrap, `
     };
     return;
 `);
-const links = ['https://example.test/a', 'https://example.test/b'];
+const links = ['https://s287-fr.ogame.gameforge.com/a', 'https://s287-fr.ogame.gameforge.com/b'];
 const runKey = 'secretMultiLinkRun';
 
 function harness(options = {}) {
@@ -32,7 +32,7 @@ function harness(options = {}) {
     const clicks = [], lookups = [], navigations = [], errors = [];
     const storage = new Map([
         ['secretAttacksConfig', {
-            startUrl: 'https://example.test/start', links,
+            startUrl: 'https://s287-fr.ogame.gameforge.com/start', links,
             attackCounters: { [links[0]]: 1, [links[1]]: 0 },
         }],
         [runKey, {
@@ -47,7 +47,7 @@ function harness(options = {}) {
         URL, Date: class extends Date { static now() { return now; } },
         console: { error: (...args) => errors.push(args) },
         window: {
-            location: { href: 'https://example.test/send', origin: 'https://example.test' },
+            location: { href: 'https://s287-fr.ogame.gameforge.com/send', origin: 'https://s287-fr.ogame.gameforge.com' },
             getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
         },
         document: {
@@ -99,7 +99,7 @@ function harness(options = {}) {
         },
     });
     return {
-        api, storage, clicks, lookups, navigations, errors,
+        api, storage, clicks, lookups, navigations, errors, location: sandbox.window.location,
         set transitioned(value) { transitioned = value; },
         get run() { return storage.get(runKey); },
         get now() { return now; },
@@ -109,10 +109,10 @@ function harness(options = {}) {
 
 test('attack targets can be removed and new targets inherit the lowest counter', () => {
     const h = harness();
-    const first = 'https://example.test/game/index.php?page=ingame&component=fleetdispatch&galaxy=5&system=126&position=11&type=1&mission=1';
-    const second = 'https://example.test/game/index.php?page=ingame&component=fleetdispatch&galaxy=5&system=159&position=12&type=1&mission=1';
+    const first = 'https://s287-fr.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch&galaxy=5&system=126&position=11&type=1&mission=1';
+    const second = 'https://s287-fr.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch&galaxy=5&system=159&position=12&type=1&mission=1';
     h.storage.set('secretAttacksConfig', {
-        startUrl: 'https://example.test/start',
+        startUrl: 'https://s287-fr.ogame.gameforge.com/start',
         links: [first, second],
         attackCounters: { [first]: 8, [second]: 3 },
     });
@@ -138,7 +138,7 @@ test('compact-row plus adds once and never toggles an existing coordinate off', 
     const h = harness();
     const coordinates = { galaxy: 5, system: 126, position: 11 };
     h.storage.set('secretAttacksConfig', {
-        startUrl: 'https://example.test/start', links: [], attackCounters: {},
+        startUrl: 'https://s287-fr.ogame.gameforge.com/start', links: [], attackCounters: {},
     });
     assert.equal(h.api.addAttackReportTarget(coordinates), true);
     assert.equal(h.api.addAttackReportTarget(coordinates), false);
@@ -149,6 +149,32 @@ test('compact-row plus adds once and never toggles an existing coordinate off', 
         'https://s287-fr.ogame.gameforge.com/game/index.php?page=ingame&component=fleetdispatch&galaxy=5&system=126&position=11&type=1&mission=1'
     );
     assert.equal(config.attackCounters[config.links[0]], 0);
+});
+
+test('mixed legacy targets are isolated per universe without changing old links or counters', () => {
+    const h = harness();
+    const falcon = h.location.origin;
+    const hercules = falcon.replace('s287-', 's263-');
+    const target = (origin, system) => origin + '/game/index.php?page=ingame&component=fleetdispatch&galaxy=6&system=' +
+        system + '&position=8&type=1&mission=1';
+    const old = target(hercules, 128);
+    const current = target(falcon, 129);
+    const legacy = { links: [old, current], startUrl: hercules + '/start', attackCounters: { [old]: 2, [current]: 7 } };
+    h.storage.set('secretAttacksConfig', structuredClone(legacy));
+    const coo = { galaxy: 6, system: 128, position: 8 };
+    assert.equal(h.api.getStoredConfig(13).startUrl, '');
+    assert.equal(h.api.addAttackReportTarget(coo), true);
+    assert.equal(h.api.getStoredConfig(13).attackCounters[target(falcon, 128)], 7);
+    assert.equal(h.api.addAttackReportTarget(coo), false);
+    h.location.origin = hercules;
+    assert.equal(h.api.getStoredConfig(13).startUrl, legacy.startUrl);
+    assert.deepEqual(Array.from(h.api.getStoredConfig(13).links), [old]);
+    assert.equal(h.api.getStoredConfig(13).attackCounters[old], 2);
+    h.api.toggleAttackReportTarget(coo);
+    assert.equal(h.api.getStoredConfig(13).links.length, 0);
+    h.location.origin = falcon;
+    assert.equal(h.api.getStoredConfig(13).links.length, 2);
+    assert.deepEqual(h.storage.get('secretAttacksConfig'), legacy);
 });
 
 test('expanded spy report is associated with the adjacent compact row, not an open row elsewhere', () => {
