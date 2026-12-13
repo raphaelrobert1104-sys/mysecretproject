@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.35
+// @version      6.23.36
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -22,7 +22,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.35';
+    const SCRIPT_VERSION = '6.23.36';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -52,12 +52,12 @@
     const GHOST_SLOWEST_SPEED_KEY = 'secretMultiLinkGhostSlowestSpeed';
     const GHOST_JAPAN_TIME_ZONE = 'Asia/Tokyo';
     const GHOST_FRANCE_TIME_ZONE = 'Europe/Paris';
-    const GHOST_MAX_GALAXIES = 9;
-    const GHOST_ORIGIN_COORDINATES = Object.freeze({ galaxy: 6, system: 109, position: 15 });
-    const GHOST_UNIVERSE_SPEED = 2;
+    const GHOST_DEFAULTS = Object.freeze({
+        origin: '6:109:15', galaxies: 9, systems: 499, circular: true,
+        fleetSpeed: 2, toleranceMinutes: 15,
+    });
     const GHOST_TARGET_POSITION = 16;
     const GHOST_SLOWEST_SPEED_DEFAULT = 550;
-    const GHOST_COORDINATE_TOLERANCE_MS = 30 * 60 * 1000;
     const MAX_LINKS_BY_PROFILE = {
         1: 15,
         2: 10,
@@ -152,10 +152,6 @@
         '#allresources > img[data-ipi-highlight-step="ipiFleetCargoLoadAll"], ' +
         'img[data-ipi-highlight-step="ipiFleetCargoLoadAll"]';
     const GHOST_SEND_FLEET_SELECTOR = '#sendFleet';
-    const GHOST_RETURN_TOLERANCE_MS = 15 * 60 * 1000;
-    const GHOST_SYSTEM_APPROX_STEP_MS = (17 * 60 + 15) * 1000;
-    const GHOST_SYSTEM_DEFAULT_MIN = 1;
-    const GHOST_SYSTEM_DEFAULT_MAX = 499;
     const GHOST_SYSTEM_SEARCH_MAX_ITERATIONS = 40;
     const REPATRIATION_SEND_ALL_SELECTOR = '#sendall';
     const REPATRIATION_CONTINUE_SELECTOR = '#continueToFleet2 > span';
@@ -2013,6 +2009,12 @@
                     -webkit-backdrop-filter: blur(24px) saturate(145%);
                 }
                 .ghost-runner.open, .switch-fdv-runner.open { display: block; animation: secret-enter .22s ease-out; }
+                .ghost-runner { max-height: calc(100dvh - 92px); overflow-y: auto; }
+                .ghost-settings { display: grid; gap: 10px; grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 12px; }
+                .ghost-settings .wide { grid-column: 1/-1; }
+                .ghost-settings label { display: block; margin: 0; }
+                .ghost-settings input:not([type="checkbox"]) { width: 100%; margin-top: 5px; font-size: 16px; }
+                .ghost-runner-confirm:disabled { opacity: .48; cursor: not-allowed; }
                 .switch-fdv-choices { display: grid; gap: 12px; margin-top: 18px; }
                 .switch-fdv-choices button { padding: 14px; border-radius: 12px; }
                 .switch-fdv-choices button:disabled { opacity: .4; cursor: not-allowed; filter: grayscale(1); }
@@ -2070,7 +2072,7 @@
                 }
                 .ghost-coordinate-suggestion {
                     display: grid;
-                    grid-template-columns: 45px 1fr;
+                    grid-template-columns: 1fr;
                     gap: 7px;
                     padding: 9px 10px;
                     border: 1px solid rgba(148, 163, 184, .2);
@@ -2081,7 +2083,7 @@
                     line-height: 1.4;
                 }
                 .ghost-coordinate-suggestion strong { color: #c4b5fd; }
-                .ghost-coordinate-suggestion span { overflow-wrap: anywhere; }
+                .ghost-coordinate-suggestion span { overflow-wrap: anywhere; white-space: pre-line; }
                 .ghost-time-preview {
                     margin: 0 0 14px;
                     padding: 10px 12px;
@@ -2211,6 +2213,17 @@
                         <label for="repatriation-completion-delay">Attente après Rappatriement (secondes)</label>
                         <input id="repatriation-completion-delay" class="repatriation-completion-delay" type="number" min="0" max="86400" step="1" inputmode="numeric" value="0">
                         <p class="field-help">Délai fixe appliqué après l’envoi de la flotte et avant l’action suivante. 0 = aucun délai. Enregistré dans Tampermonkey.</p>
+                    </div>
+                    <div class="ghost-settings" style="display:none">
+                        <label class="wide">Lune de départ · galaxie : système : position
+                            <input class="construction-capacity-input" name="origin" type="text" placeholder="6:109:15" autocomplete="off">
+                        </label>
+                        <label>Vitesse de flotte ×<input class="construction-capacity-input" name="fleetSpeed" type="number" min="0.1" max="100" step="0.1"></label>
+                        <label>Tolérance ± min<input class="construction-capacity-input" name="toleranceMinutes" type="number" min="1" max="60"></label>
+                        <label>Galaxies<input class="construction-capacity-input" name="galaxies" type="number" min="1" max="99"></label>
+                        <label>Systèmes<input class="construction-capacity-input" name="systems" type="number" min="1" max="999"></label>
+                        <label class="wide"><input name="circular" type="checkbox"> Systèmes circulaires</label>
+                        <p class="field-help wide">La lune doit être active après ouverture de l’URL. Destination : même galaxie, position 16. Le retour sera vérifié dans le jeu.</p>
                     </div>
                     <div class="links-field-group">
                         <label for="secret-links" class="links-label">Liens à traiter</label>
@@ -2359,9 +2372,9 @@
                         </div>
                     </div>
                     <div class="ghost-time-preview">Conversion automatique : <span class="ghost-time-value">—</span></div>
-                    <div class="ghost-origin-note">Départ fixe : <strong>6:109:15 (lune)</strong> · retour à cette lune · destination en position 16 · pré-calcul x2. Le jeu peut raccourcir la distance sur les systèmes vides/inactifs : Ghost recale donc le système sur l’heure de retour réelle affichée par OGame, à ±15 min avant l’envoi.</div>
+                    <div class="ghost-origin-note"></div>
                     <div class="ghost-coordinate-suggestions" aria-live="polite">
-                        <div class="ghost-coordinate-suggestion"><strong>Vitesse minimale</strong><span class="ghost-coordinate-100">Saisissez la vitesse du vaisseau et l’horaire pour calculer.</span></div>
+                        <div class="ghost-coordinate-suggestion"><strong>Estimation · vitesse minimale</strong><span class="ghost-coordinate-100"></span></div>
                     </div>
                     <div class="actions">
                         <button type="button" class="save ghost-runner-cancel">Annuler</button>
@@ -2456,6 +2469,8 @@
             constructionCalculation: shadow.querySelector('.construction-calculation'),
             constructionRunnerError: shadow.querySelector('.construction-runner-error'),
             ghostRunner: shadow.querySelector('.ghost-runner'),
+            ghostSettings: shadow.querySelector('.ghost-settings'),
+            ghostOriginNote: shadow.querySelector('.ghost-origin-note'),
             ghostRunnerClose: shadow.querySelector('.ghost-runner-close'),
             ghostRunnerCancel: shadow.querySelector('.ghost-runner-cancel'),
             ghostRunnerConfirm: shadow.querySelector('.ghost-runner-confirm'),
@@ -2467,6 +2482,7 @@
         };
 
         let editingProfileId = 1;
+        let ghostSettings = GHOST_DEFAULTS;
         let combinedTargetProfiles = [9, 1];
         let selectedActionIds = [];
         loadProfileIntoPanel(1);
@@ -2740,6 +2756,8 @@
             closeDropdowns();
             closePanel();
             closeConstructionRunner();
+            ghostSettings = config.ghostSettings;
+            refs.ghostOriginNote.textContent = `Lune ${ghostSettings.origin} · flotte ×${ghostSettings.fleetSpeed} · tolérance ±${ghostSettings.toleranceMinutes} min. Les systèmes ignorés peuvent raccourcir le trajet : le retour du jeu sera vérifié avant l’envoi.`;
             refs.ghostSlowestSpeed.value = String(getStoredGhostSlowestSpeed());
             updateGhostJapanDateTimeMinimum();
             refs.ghostJapanDateTime.value = getStoredGhostJapanDateTimeValue();
@@ -2774,12 +2792,10 @@
 
             const speed = Number(refs.ghostSlowestSpeed.value);
             const suggestion = Number.isFinite(speed) && speed > 0 && franceDateTime
-                ? calculateGhostCoordinateSuggestion(targetMs, speed)
+                ? calculateGhostCoordinateSuggestion(targetMs, speed, ghostSettings)
                 : null;
-            refs.ghostCoordinate100.textContent = formatGhostCoordinateSuggestion(
-                suggestion,
-                targetMs
-            );
+            refs.ghostCoordinate100.textContent = formatGhostCoordinateSuggestion(suggestion, targetMs, ghostSettings);
+            refs.ghostRunnerConfirm.disabled = !suggestion?.withinTolerance;
         }
 
         function confirmGhostTime() {
@@ -2804,11 +2820,11 @@
             }
             const suggestedCoordinate = calculateGhostCoordinateSuggestion(
                 targetMs,
-                slowestShipSpeed
+                slowestShipSpeed,
+                ghostSettings
             );
-            if (!suggestedCoordinate) {
-                refs.ghostCoordinate100.textContent =
-                    'Impossible de proposer une coordonnée pour cette date/heure.';
+            if (!suggestedCoordinate?.withinTolerance) {
+                updateGhostTimePreview();
                 refs.ghostJapanDateTime.focus();
                 return;
             }
@@ -2817,7 +2833,7 @@
             GM_setValue(GHOST_TIME_KEY, franceDateTime.slice(11, 16));
             GM_setValue(GHOST_SLOWEST_SPEED_KEY, slowestShipSpeed);
             closeGhostRunner();
-            void startGhostAutomation(targetMs, suggestedCoordinate);
+            void startGhostAutomation(targetMs, suggestedCoordinate, ghostSettings, slowestShipSpeed);
         }
 
         function openConstructionRunner() {
@@ -3206,6 +3222,14 @@
                 editingProfileId === 11 ? config.repatriationCompletionDelaySeconds : 0
             );
             refs.linksFieldGroup.style.display = [7, 13].includes(editingProfileId) ? 'none' : 'block';
+            refs.ghostSettings.style.display = editingProfileId === 8 ? 'grid' : 'none';
+            if (editingProfileId === 8) {
+                for (const field of refs.ghostSettings.querySelectorAll('input')) {
+                    const value = config.ghostSettings[field.name];
+                    if (field.type === 'checkbox') field.checked = value;
+                    else field.value = value;
+                }
+            }
             refs.namedLinksFieldGroup.style.display = editingProfileId === 7 ? 'block' : 'none';
             refs.constructionLoadingUrl.value =
                 editingProfileId === 7 ? config.constructionLoadingUrl : '';
@@ -3429,8 +3453,22 @@
                 return;
             }
 
+            let flightSettings;
+            if (editingProfileId === 8) {
+                const values = {};
+                for (const field of refs.ghostSettings.querySelectorAll('input')) {
+                    values[field.name] = field.type === 'checkbox' ? field.checked : field.value;
+                }
+                try {
+                    flightSettings = parseGhostSettings(values);
+                } catch (error) {
+                    showError(error.message);
+                    return;
+                }
+            }
             showError('');
             saveConfig(editingProfileId, {
+                ghostSettings: flightSettings,
                 links: parsed.links,
                 mechaLinks2,
                 repeat: editingProfileId === 1 && refs.repeat.checked,
@@ -5556,7 +5594,7 @@
         await completeQueuedAction(runId);
     }
 
-    async function startGhostAutomation(ghostTargetTimestamp, suggestedCoordinate) {
+    async function startGhostAutomation(ghostTargetTimestamp, suggestedCoordinate, settings, slowestSpeed = getStoredGhostSlowestSpeed()) {
         const config = getStoredConfig(8);
         if (config.links.length !== 1) {
             const ui = await ensureUi();
@@ -5567,9 +5605,10 @@
         }
 
         const ghostTargetDateTime = formatGhostTimestampInTimeZone(ghostTargetTimestamp, GHOST_FRANCE_TIME_ZONE);
-        if (!suggestedCoordinate || !Number.isSafeInteger(suggestedCoordinate.system)) {
-            throw new Error('La coordonnée système proposée pour Ghost est invalide.');
-        }
+        const flight = parseGhostSettings(settings ?? config.ghostSettings);
+        if (!suggestedCoordinate?.withinTolerance || !isGhostReturnWithinTolerance(
+            suggestedCoordinate.returnTimestamp, ghostTargetTimestamp, flight
+        )) throw new Error('Aucune proposition dans la tolérance de Ghost.');
         const ghostTime = ghostTargetDateTime.slice(11, 16);
         const now = Date.now();
         const runId = createRunId();
@@ -5585,6 +5624,9 @@
             ghostTime,
             ghostTargetDateTime,
             ghostTargetTimestamp,
+            ghostSettings: flight,
+            ghostSlowestSpeed: slowestSpeed,
+            ghostOriginUrl: config.links[0],
             ghostSuggestedCoordinate: {
                 galaxy: suggestedCoordinate.galaxy,
                 system: suggestedCoordinate.system,
@@ -5618,6 +5660,10 @@
 
             const config = getStoredConfig(8);
             const ghostUrl = config.links[0];
+            if (!run.ghostSettings || !run.ghostOriginUrl || !Number.isFinite(run.ghostTargetTimestamp)) {
+                throw new Error('Ghost : ancien trajet à reconfigurer après mise à jour. Aucun envoi.');
+            }
+            if (run.ghostOriginUrl !== ghostUrl) throw new Error('Ghost : URL modifiée. Aucun envoi.');
             if (!ghostUrl) {
                 throw new Error('L’URL Ghost n’est plus configurée.');
             }
@@ -5632,6 +5678,7 @@
                     continue;
                 }
 
+                if (run.phase !== 'ghost-open-link') checkGhostMoon(run.ghostSettings, ghostUrl);
                 if (run.phase === 'ghost-open-link') {
                     if (!isConfiguredPage(ghostUrl, window.location.href)) {
                         navigateToUrl(ghostUrl, false);
@@ -5644,6 +5691,7 @@
                     }
                     if (!getActiveRun(runId)) return;
 
+                    checkGhostMoon(run.ghostSettings, ghostUrl);
                     updateRun(runId, {
                         phase: 'ghost-send-all',
                         ghostPendingDelayMs: getRandomDelayMs(
@@ -5758,7 +5806,11 @@
                     });
                     if (!getActiveRun(runId)) return;
 
-                    setFormControlValue(positionInput, '16');
+                    const galaxyField = await waitForElement('#galaxy', { timeoutMs: ELEMENT_TIMEOUT_MS });
+                    if (!getActiveRun(runId)) return;
+                    const { galaxy } = ghostOrigin(run.ghostSettings);
+                    if (Number(galaxyField.value) !== galaxy) setFormControlValue(galaxyField, String(galaxy));
+                    setFormControlValue(positionInput, String(GHOST_TARGET_POSITION));
                     updateRun(runId, {
                         phase: 'ghost-select-mission',
                         ghostPendingDelayMs: getRandomDelayMs(
@@ -5797,332 +5849,8 @@
                     continue;
                 }
 
-                if ([
-                    'ghost-select-duration',
-                    'ghost-read-return-time',
-                ].includes(run.phase)) {
-                    // Migrate runs saved by older versions to the direct system
-                    // entry; existing live-search phases remain resumable below.
-                    const suggestedCoordinate = calculateGhostCoordinateSuggestion(
-                        getGhostTargetMs(run),
-                        getStoredGhostSlowestSpeed()
-                    );
-                    if (!suggestedCoordinate) {
-                        throw new Error('Impossible de calculer la coordonnée système pour reprendre Ghost.');
-                    }
-                    updateRun(runId, {
-                        phase: 'ghost-set-system',
-                        ghostSuggestedCoordinate: suggestedCoordinate,
-                        ghostPendingDelayMs: 0,
-                        ghostPendingDelayLabel: '',
-                        message: 'Ghost — ancienne triangulation remplacée par la saisie directe du système calculé.',
-                    });
-                    refreshUi();
-                    continue;
-                }
-
                 if (run.phase === 'ghost-set-system') {
-                    const coordinate = run.ghostSuggestedCoordinate;
-                    const galaxy = Number(coordinate?.galaxy);
-                    const system = Number(coordinate?.system);
-                    const position = Number(coordinate?.position);
-                    if (!Number.isSafeInteger(galaxy) || galaxy < 1 || galaxy > GHOST_MAX_GALAXIES ||
-                        !Number.isSafeInteger(system) || system < 1 || system > 499 ||
-                        position !== GHOST_TARGET_POSITION) {
-                        throw new Error('La coordonnée Ghost proposée est invalide. Relancez Ghost depuis ses paramètres.');
-                    }
-
-                    const speedPercent = Number(coordinate.speedPercent) || 100;
-                    updateRun(runId, {
-                        message:
-                            `Ghost — action 5/6 : saisie de ${galaxy}.${system}.${position}, ` +
-                            `calculée à ${speedPercent} % pour le retour visé…`,
-                    });
-                    refreshUi();
-                    const systemInput = await waitForElement(GHOST_SYSTEM_SELECTOR, {
-                        timeoutMs: ELEMENT_TIMEOUT_MS,
-                        clickable: false,
-                    });
-                    if (!getActiveRun(runId)) return;
-                    setFormControlValue(systemInput, String(system));
-                    const estimatedReturnTime = formatGhostDateTimeWithJapan(coordinate.returnTimestamp);
-                    updateRun(runId, {
-                        phase: 'ghost-set-speed',
-                        ghostMatchedSystem: system,
-                        ghostEstimatedReturnTime: estimatedReturnTime,
-                        ghostSpeedPercent: speedPercent,
-                        ghostPendingDelayMs: getExactRandomDelayMs(
-                            GHOST_FINAL_DELAY_MIN_MS,
-                            GHOST_FINAL_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel: `la saisie directe du système ${system}`,
-                        message:
-                            `Ghost — système ${system} saisi ; réglage de la vitesse à ` +
-                            `${speedPercent} % pour viser le retour ${estimatedReturnTime}.`,
-                    });
-                    refreshUi();
-                    continue;
-                }
-
-                if (run.phase === 'ghost-set-speed') {
-                    const speedPercent = Number(run.ghostSpeedPercent) ||
-                        Number(run.ghostSuggestedCoordinate?.speedPercent) || 100;
-                    updateRun(runId, {
-                        message: `Ghost — action 5/6 : régler la vitesse de flotte à ${speedPercent} %…`,
-                    });
-                    refreshUi();
-                    await setOgameFleetSpeedPercent(speedPercent, runId);
-                    if (!getActiveRun(runId)) return;
-
-                    updateRun(runId, {
-                        phase: 'ghost-verify-return',
-                        ghostPendingDelayMs: getRandomDelayMs(
-                            GHOST_DELAY_MIN_MS,
-                            GHOST_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel: `le réglage de la vitesse à ${speedPercent} %`,
-                        message: `Ghost — vitesse ${speedPercent} % appliquée ; vérification du retour calculé par OGame…`,
-                    });
-                    refreshUi();
-                    continue;
-                }
-
-                if (run.phase === 'ghost-verify-return') {
-                    const returnTime = await readGhostReturnTime(ELEMENT_TIMEOUT_MS);
-                    const returnMs = parseGhostReturnTimeMs(returnTime);
-                    const targetMs = getGhostTargetMs(run);
-                    if (!Number.isFinite(returnMs) || !Number.isFinite(targetMs)) {
-                        throw new Error(`Ghost ne peut pas lire l’heure de retour calculée par OGame : « ${formatGhostReturnTimeWithJapan(returnTime)} ».`);
-                    }
-                    if (!isGhostReturnWithinTolerance(returnMs, targetMs)) {
-                        const systemInput = await waitForElement(GHOST_SYSTEM_SELECTOR, {
-                            timeoutMs: ELEMENT_TIMEOUT_MS,
-                            clickable: false,
-                        });
-                        if (!getActiveRun(runId)) return;
-                        const bounds = readGhostSystemBounds(systemInput);
-                        const initialSystem = clampInteger(
-                            Number(systemInput.value),
-                            bounds.minimum,
-                            bounds.maximum
-                        );
-                        updateRun(runId, {
-                            phase: 'ghost-search-system',
-                            ghostReturnTime: returnTime,
-                            ghostSystemInitial: initialSystem,
-                            ghostSystemMinimum: bounds.minimum,
-                            ghostSystemMaximum: bounds.maximum,
-                            ghostSystemSearchSamples: [{ system: initialSystem, returnMs, returnTime }],
-                            ghostSystemSearchIteration: 0,
-                            ghostSystemSearchDirection: 0,
-                            ghostSystemSearchStep: 2,
-                            ghostSystemSearchTriedOpposite: false,
-                            ghostSystemProjectionUsed: false,
-                            ghostPendingDelayMs: getRandomDelayMs(
-                                GHOST_DELAY_MIN_MS,
-                                GHOST_DELAY_MAX_MS
-                            ),
-                        ghostPendingDelayLabel: `la lecture du retour ${formatGhostReturnTimeWithJapan(returnTime)}`,
-                            message:
-                                `Ghost — le retour calculé par OGame est ${formatGhostReturnTimeWithJapan(returnTime)}, ` +
-                                `à plus de 15 minutes de la cible ${formatGhostDateTimeWithJapan(getGhostTargetMs(run))}. ` +
-                                'Correction du système selon le temps réel du jeu…',
-                        });
-                        refreshUi();
-                        continue;
-                    }
-                    updateRun(runId, {
-                        phase: 'ghost-load-all-resources',
-                        ghostEstimatedReturnTime: returnTime,
-                        ghostReturnTime: returnTime,
-                        ghostPendingDelayMs: getRandomDelayMs(
-                            GHOST_DELAY_MIN_MS,
-                            GHOST_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel: `la vérification du retour affiché par OGame (${formatGhostReturnTimeWithJapan(returnTime)})`,
-                        message:
-                            `Ghost — OGame confirme un retour à ${formatGhostReturnTimeWithJapan(returnTime)} ` +
-                            `(${run.ghostSpeedPercent} %, cible ${formatGhostDateTimeWithJapan(getGhostTargetMs(run))}).`,
-                    });
-                    refreshUi();
-                    continue;
-                }
-
-                if (run.phase === 'ghost-read-return-time') {
-                    updateRun(runId, {
-                        message: 'Ghost — action 4/6 (3/3) : lire l’heure de retour initiale…',
-                    });
-                    refreshUi();
-                    const returnTime = await readGhostReturnTime(ELEMENT_TIMEOUT_MS);
-                    const activeRun = getActiveRun(runId);
-                    if (!activeRun) return;
-                    const targetMs = getGhostTargetMs(activeRun);
-                    const returnMs = parseGhostReturnTimeMs(returnTime);
-                    if (!Number.isFinite(targetMs) || !Number.isFinite(returnMs)) {
-                        throw new Error(
-                            `Impossible de comparer le retour « ${formatGhostReturnTimeWithJapan(returnTime)} » avec la cible configurée.`
-                        );
-                    }
-
-                    const systemInput = await waitForElement(GHOST_SYSTEM_SELECTOR, {
-                        timeoutMs: ELEMENT_TIMEOUT_MS,
-                        clickable: false,
-                    });
-                    if (!getActiveRun(runId)) return;
-                    const bounds = readGhostSystemBounds(systemInput);
-                    const initialSystem = clampInteger(
-                        Number(systemInput.value),
-                        bounds.minimum,
-                        bounds.maximum
-                    );
-                    const initialSample = {
-                        system: initialSystem,
-                        returnMs,
-                        returnTime,
-                    };
-
-                    if (isGhostReturnWithinTolerance(returnMs, targetMs)) {
-                        await prepareGhostFinalSend(runId, initialSample, 0);
-                        continue;
-                    }
-
-                    updateRun(runId, {
-                        phase: 'ghost-search-system',
-                        ghostReturnTime: returnTime,
-                        ghostSystemInitial: initialSystem,
-                        ghostSystemMinimum: bounds.minimum,
-                        ghostSystemMaximum: bounds.maximum,
-                        ghostSystemSearchSamples: [initialSample],
-                        ghostSystemSearchIteration: 0,
-                        ghostSystemSearchDirection: 0,
-                        ghostSystemSearchStep: 2,
-                        ghostSystemSearchTriedOpposite: false,
-                        ghostSystemProjectionUsed: false,
-                        ghostPendingDelayMs: getRandomDelayMs(
-                            GHOST_DELAY_MIN_MS,
-                            GHOST_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel: 'la lecture de l’heure de retour initiale',
-                        message:
-                            `Ghost — action 4/6 terminée : retour initial ${formatGhostReturnTimeWithJapan(returnTime)} au ` +
-                            `système ${initialSystem}. Début de la triangulation à ±15 minutes ` +
-                            '(estimation initiale : environ 17 min 15 s par système).',
-                    });
-                    refreshUi();
-                    continue;
-                }
-
-                if (run.phase === 'ghost-search-system') {
-                    const targetMs = getGhostTargetMs(run);
-                    if (!Number.isFinite(targetMs)) {
-                        throw new Error('La date et l’heure cibles de Ghost sont invalides.');
-                    }
-                    const samples = normalizeGhostSystemSamples(run.ghostSystemSearchSamples);
-                    const iteration = Math.max(
-                        0,
-                        Math.floor(Number(run.ghostSystemSearchIteration) || 0)
-                    );
-                    if (iteration >= GHOST_SYSTEM_SEARCH_MAX_ITERATIONS) {
-                        throw createGhostSystemSearchError(samples, targetMs);
-                    }
-
-                    const selection = chooseNextGhostSystem(run, samples, targetMs);
-                    if (!selection) {
-                        throw createGhostSystemSearchError(samples, targetMs);
-                    }
-                    const usesInitialProjection =
-                        !run.ghostSystemProjectionUsed &&
-                        selection.patch?.ghostSystemProjectionUsed === true;
-                    const searchMode = usesInitialProjection
-                        ? 'projection initiale'
-                        : samples.length < 3
-                          ? 'mesure de calibration'
-                          : 'correction mesurée';
-
-                    updateRun(runId, {
-                        ...selection.patch,
-                        phase: 'ghost-read-system-return',
-                        ghostSystemCandidate: selection.system,
-                        ghostSystemPreviousReturnTime: String(run.ghostReturnTime || ''),
-                        ghostPendingDelayMs: getRandomDelayMs(
-                            GHOST_DELAY_MIN_MS,
-                            GHOST_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel:
-                            `la saisie du système ${selection.system}`,
-                        message:
-                            `Ghost — action 5/6, essai ${iteration + 1}/` +
-                            `${GHOST_SYSTEM_SEARCH_MAX_ITERATIONS} : système ${selection.system} ` +
-                            `(${searchMode})…`,
-                    });
-                    refreshUi();
-                    const systemInput = await waitForElement(GHOST_SYSTEM_SELECTOR, {
-                        timeoutMs: ELEMENT_TIMEOUT_MS,
-                        clickable: false,
-                    });
-                    if (!getActiveRun(runId)) return;
-                    setFormControlValue(systemInput, String(selection.system));
-                    continue;
-                }
-
-                if (run.phase === 'ghost-read-system-return') {
-                    const candidate = clampInteger(
-                        Number(run.ghostSystemCandidate),
-                        Number(run.ghostSystemMinimum),
-                        Number(run.ghostSystemMaximum)
-                    );
-                    updateRun(runId, {
-                        message:
-                            `Ghost — action 5/6 : lecture du retour obtenu au système ` +
-                            `${candidate}…`,
-                    });
-                    refreshUi();
-                    const returnTime = await readGhostReturnTimeAfterSystemChange(
-                        run.ghostSystemPreviousReturnTime,
-                        ELEMENT_TIMEOUT_MS
-                    );
-                    const returnMs = parseGhostReturnTimeMs(returnTime);
-                    const targetMs = getGhostTargetMs(run);
-                    if (!Number.isFinite(returnMs) || !Number.isFinite(targetMs)) {
-                        throw new Error(`Impossible d’interpréter l’heure de retour « ${formatGhostReturnTimeWithJapan(returnTime)} ».`);
-                    }
-
-                    const samples = addGhostSystemSample(run.ghostSystemSearchSamples, {
-                        system: candidate,
-                        returnMs,
-                        returnTime,
-                    });
-                    const iteration = Math.max(
-                        0,
-                        Math.floor(Number(run.ghostSystemSearchIteration) || 0)
-                    ) + 1;
-                    if (isGhostReturnWithinTolerance(returnMs, targetMs)) {
-                        await prepareGhostFinalSend(
-                            runId,
-                            { system: candidate, returnMs, returnTime },
-                            iteration
-                        );
-                        continue;
-                    }
-
-                    updateRun(runId, {
-                        phase: 'ghost-search-system',
-                        ghostReturnTime: returnTime,
-                        ghostSystemSearchSamples: samples,
-                        ghostSystemSearchIteration: iteration,
-                        ghostSystemCandidate: null,
-                        ghostSystemPreviousReturnTime: '',
-                        ghostPendingDelayMs: getRandomDelayMs(
-                            GHOST_DELAY_MIN_MS,
-                            GHOST_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel:
-                            `la lecture du retour ${formatGhostReturnTimeWithJapan(returnTime)} au système ${candidate}`,
-                        message:
-                            `Ghost — système ${candidate} donne ${formatGhostReturnTimeWithJapan(returnTime)}, hors de la ` +
-                            'plage cible. La triangulation continue…',
-                    });
-                    refreshUi();
+                    await findGhostFlight(run);
                     continue;
                 }
 
@@ -6141,6 +5869,11 @@
                     );
                     if (!getActiveRun(runId)) return;
 
+                    const { system, speedPercent } = run.ghostFlight;
+                    checkGhostMoon(run.ghostSettings, ghostUrl);
+                    if (!ghostRouteMatches(run, system, speedPercent)) {
+                        throw new Error('Ghost : trajet modifié avant chargement. Aucun envoi.');
+                    }
                     loadAllButton.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                     loadAllButton.click();
 
@@ -6170,23 +5903,23 @@
                     const activeRun = getActiveRun(runId);
                     if (!activeRun) return;
 
-                    const finalReturn = parseGhostReturnTimeMs(await readGhostReturnTime(ELEMENT_TIMEOUT_MS));
-                    if (!getActiveRun(runId)) return;
-                    if (!isGhostReturnWithinTolerance(finalReturn, getGhostTargetMs(activeRun))) {
-                        throw new Error('Ghost : heure de retour non vérifiable ou hors ±15 min. Aucun envoi.');
+                    const flight = activeRun.ghostFlight;
+                    const finalFlight = await waitForGhostFlight(activeRun, flight.system, flight.speedPercent);
+                    if (!finalFlight || !getActiveRun(runId)) return;
+                    if (!isGhostReturnWithinTolerance(finalFlight.returnMs, getGhostTargetMs(activeRun), activeRun.ghostSettings)) {
+                        throw new Error('Ghost : retour hors ±' + activeRun.ghostSettings.toleranceMinutes + ' min. Aucun envoi.');
+                    }
+                    if (!sendFleetButton.isConnected || !isElementVisible(sendFleetButton) ||
+                        !isElementClickable(sendFleetButton)) {
+                        throw new Error('Ghost : bouton Envoyer indisponible. Aucun envoi.');
                     }
                     sendFleetButton.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                     sendFleetButton.click();
-                    GM_setValue(RUN_KEY, {
-                        ...activeRun,
+                    updateRun(runId, {
                         status: 'completed',
                         phase: 'ghost-completed',
-                        updatedAt: Date.now(),
-                        message:
-                            `Ghost terminé : système ${activeRun.ghostMatchedSystem} retenu, ` +
-                            `coordonnée calculée ${activeRun.ghostSuggestedCoordinate.galaxy}.` +
-                            `${activeRun.ghostSuggestedCoordinate.system}.` +
-                            `${activeRun.ghostSuggestedCoordinate.position}, ressources chargées et flotte envoyée.`,
+                        ghostFlight: finalFlight,
+                        message: 'Ghost — ordre d’envoi transmis à OGame.',
                     });
                     void clearThisTabRunId(runId);
                     refreshUi();
@@ -6233,83 +5966,85 @@
             : GHOST_SLOWEST_SPEED_DEFAULT;
     }
 
-    function calculateGhostCoordinateSuggestion(targetTimestamp, slowestShipSpeed) {
+    function parseGhostSettings(values = {}) {
+        const data = { ...GHOST_DEFAULTS, ...values };
+        function integer(name, label, max) {
+            const value = Number(data[name]);
+            if (!Number.isSafeInteger(value) || value < 1 || value > max) {
+                throw new Error(label + ' : indiquez un entier de 1 à ' + max + '.');
+            }
+            return value;
+        }
+        const galaxies = integer('galaxies', 'Galaxies', 99);
+        const systems = integer('systems', 'Systèmes', 999);
+        const toleranceMinutes = integer('toleranceMinutes', 'Tolérance en minutes', 60);
+        const fleetSpeed = Number(data.fleetSpeed);
+        if (!Number.isFinite(fleetSpeed) || fleetSpeed < 0.1 || fleetSpeed > 100) {
+            throw new Error('Vitesse de flotte : indiquez un multiplicateur entre 0,1 et 100.');
+        }
+        const coordinates = String(data.origin).trim().match(/^(\d+)\s*[:.]\s*(\d+)\s*[:.]\s*(\d+)$/);
+        const [g, s, p] = coordinates ? coordinates.slice(1).map(Number) : [];
+        if (!g || !s || !p || g > galaxies || s > systems || p > 15) {
+            throw new Error('Lune de départ invalide : utilisez galaxie:système:position dans les limites de cet univers.');
+        }
+        return { origin: [g, s, p].join(':'), galaxies, systems, circular: data.circular === true, fleetSpeed, toleranceMinutes };
+    }
+
+    function ghostOrigin(settings) {
+        const [galaxy, system, position] = settings.origin.split(':').map(Number);
+        return { galaxy, system, position };
+    }
+
+    function ghostDistance(origin, system, settings) {
+        const gap = Math.abs(origin.system - system);
+        if (gap === 0) return 1000 + 5 * Math.abs(origin.position - GHOST_TARGET_POSITION);
+        return 2700 + 95 * (settings.circular ? Math.min(gap, settings.systems - gap) : gap);
+    }
+
+    function calculateGhostFlightSeconds(distance, slowestShipSpeed, speedPercent, fleetSpeed) {
+        return Math.round((35000 / speedPercent * Math.sqrt(distance * 1000 / slowestShipSpeed) + 10) / fleetSpeed);
+    }
+
+    function calculateGhostCoordinateSuggestion(targetTimestamp, slowestShipSpeed, settings = GHOST_DEFAULTS, firstSpeed = 10) {
         const now = Date.now();
         if (!Number.isFinite(targetTimestamp) || targetTimestamp <= now ||
-            !Number.isFinite(slowestShipSpeed) || slowestShipSpeed <= 0) {
-            return null;
-        }
+            !Number.isFinite(slowestShipSpeed) || slowestShipSpeed <= 0) return null;
 
+        const origin = ghostOrigin(settings);
         let bestOverall = null;
-        for (let speedPercent = 10; speedPercent <= 100; speedPercent += 10) {
+        for (let speedPercent = firstSpeed; speedPercent <= 100; speedPercent += 10) {
             let bestAtSpeed = null;
-            for (let system = 1; system <= 499; system += 1) {
-                const galaxy = GHOST_ORIGIN_COORDINATES.galaxy;
-                const distance = getGhostFlightDistanceInternal({
-                    ...GHOST_ORIGIN_COORDINATES,
-                }, { galaxy, system, position: GHOST_TARGET_POSITION });
-                const oneWaySeconds = calculateGhostFlightSeconds(
-                    distance,
-                    slowestShipSpeed,
-                    speedPercent
-                );
-                const returnTimestamp = now + oneWaySeconds * 2 * 1000;
+            for (let system = 1; system <= settings.systems; system += 1) {
+                const distance = ghostDistance(origin, system, settings);
+                const seconds = calculateGhostFlightSeconds(distance, slowestShipSpeed, speedPercent, settings.fleetSpeed);
+                const returnTimestamp = now + 2000 * seconds;
                 const differenceMs = Math.abs(returnTimestamp - targetTimestamp);
-                if (!bestAtSpeed || differenceMs < bestAtSpeed.differenceMs) {
-                    bestAtSpeed = {
-                        galaxy,
-                        system,
-                        position: GHOST_TARGET_POSITION,
-                        speedPercent,
-                        returnTimestamp,
-                        differenceMs,
-                        withinTolerance: differenceMs <= GHOST_COORDINATE_TOLERANCE_MS,
-                    };
-                }
+                if (bestAtSpeed && differenceMs >= bestAtSpeed.differenceMs) continue;
+                bestAtSpeed = {
+                    galaxy: origin.galaxy, system, position: GHOST_TARGET_POSITION, speedPercent,
+                    returnTimestamp, differenceMs,
+                    withinTolerance: isGhostReturnWithinTolerance(returnTimestamp, targetTimestamp, settings),
+                };
             }
-            if (!bestOverall || bestAtSpeed.differenceMs < bestOverall.differenceMs) {
-                bestOverall = bestAtSpeed;
-            }
-            // Les vitesses sont testées de la plus lente à la plus rapide :
-            // le premier palier ayant un système dans la tolérance est le minimum.
-            if (bestAtSpeed?.withinTolerance) return bestAtSpeed;
+            if (bestAtSpeed.withinTolerance) return bestAtSpeed;
+            if (!bestOverall || bestAtSpeed.differenceMs < bestOverall.differenceMs) bestOverall = bestAtSpeed;
         }
-
         return bestOverall;
     }
 
-    function getGhostFlightDistanceInternal(origin, destination) {
-        let distance;
-        if (origin.galaxy !== destination.galaxy) {
-            distance = 20_000 * Math.abs(origin.galaxy - destination.galaxy);
-        } else if (origin.system !== destination.system) {
-            distance = 2_700 + 95 * Math.abs(origin.system - destination.system);
-        } else {
-            distance = 1_000 + 5 * Math.abs(origin.position - destination.position);
-        }
-        return distance * 1000;
+    function ghostDelta(returnMs, targetMs) {
+        const seconds = Math.round((returnMs - targetMs) / 1000);
+        const sign = seconds < 0 ? '−' : seconds > 0 ? '+' : '';
+        return sign + Math.floor(Math.abs(seconds) / 60) + ' min ' + Math.abs(seconds % 60) + ' s';
     }
 
-    function calculateGhostFlightSeconds(distanceInternal, slowestShipSpeed, speedPercent) {
-        return Math.round((
-            35_000 / speedPercent * Math.sqrt(distanceInternal / slowestShipSpeed) + 10
-        ) / GHOST_UNIVERSE_SPEED);
-    }
-
-    function formatGhostCoordinateSuggestion(suggestion, targetTimestamp) {
-        if (!suggestion) {
-            return 'Pas de proposition : cible passée ou données invalides.';
-        }
-        const coordinate = `${suggestion.galaxy}:${suggestion.system}:${suggestion.position}`;
-        const returnTime = formatGhostDateTimeWithJapan(suggestion.returnTimestamp);
-        const signedMinutes = Math.round((suggestion.returnTimestamp - targetTimestamp) / 60_000);
-        const delta = `${signedMinutes >= 0 ? '+' : ''}${signedMinutes} min`;
-        const speed = Number.isFinite(Number(suggestion.speedPercent))
-            ? `${suggestion.speedPercent} %`
-            : 'vitesse inconnue';
-        return suggestion.withinTolerance
-            ? `${coordinate} · vitesse ${speed} · retour estimé ${returnTime} (${delta}, dans ±30 min)`
-            : `Aucune solution dans ±30 min. Meilleure : ${coordinate} · vitesse ${speed} · retour ${returnTime} (${delta}).`;
+    function formatGhostCoordinateSuggestion(suggestion, targetMs, settings) {
+        if (!suggestion) return 'Saisissez une heure future et une vitesse positive.';
+        const coordinate = [suggestion.galaxy, suggestion.system, suggestion.position].join(':');
+        const label = suggestion.withinTolerance ? '' : 'Hors tolérance (±' + settings.toleranceMinutes + ' min). Meilleure estimation :\n';
+        return label + coordinate + ' · ' + suggestion.speedPercent + ' %\nRetour : ' +
+            formatGhostDateTimeWithJapan(suggestion.returnTimestamp) +
+            '\nÉcart : ' + ghostDelta(suggestion.returnTimestamp, targetMs);
     }
 
     function getStoredGhostJapanDateTimeValue() {
@@ -6506,13 +6241,11 @@
     function formatGhostDateTimeWithJapan(timestamp) {
         if (!Number.isFinite(timestamp)) return 'date et heure non définies';
         const normalized = formatGhostTimestampInTimeZone(timestamp, GHOST_FRANCE_TIME_ZONE);
-        const japanTime = formatGhostTimeInZone(timestamp, GHOST_JAPAN_TIME_ZONE);
+        const tokyo = formatGhostTimestampInTimeZone(timestamp, GHOST_JAPAN_TIME_ZONE);
+        const japanTime = tokyo.slice(0, 10) === normalized.slice(0, 10)
+            ? formatGhostTimeInZone(timestamp, GHOST_JAPAN_TIME_ZONE)
+            : formatGhostDateTime(tokyo);
         return `${formatGhostDateTime(normalized)} (${japanTime} au Japon)`;
-    }
-
-    function formatGhostReturnTimeWithJapan(value, timestamp = parseGhostReturnTimeMs(value)) {
-        const japanTime = formatGhostTimeInZone(timestamp, GHOST_JAPAN_TIME_ZONE);
-        return japanTime ? `${String(value)} (${japanTime} au Japon)` : String(value || 'heure inconnue');
     }
 
     // Le 02h30 de Paris existe deux fois en octobre. Conserver l’instant choisi
@@ -6570,335 +6303,163 @@
         throw new Error('Ghost : heure de retour ambiguë au passage à l’heure d’hiver. Durée du vol non vérifiable, aucun envoi.');
     }
 
-    function isGhostReturnWithinTolerance(returnMs, targetMs) {
-        return Number.isFinite(returnMs) &&
-            Number.isFinite(targetMs) &&
-            Math.abs(returnMs - targetMs) <= GHOST_RETURN_TOLERANCE_MS;
+    function isGhostReturnWithinTolerance(returnMs, targetMs, settings = GHOST_DEFAULTS) {
+        return Number.isFinite(returnMs) && Number.isFinite(targetMs) &&
+            Math.abs(returnMs - targetMs) <= settings.toleranceMinutes * 60000;
     }
 
-    function readGhostSystemBounds(input) {
-        const rawMinimum = Number.parseInt(input.getAttribute('min') || '', 10);
-        const rawMaximum = Number.parseInt(input.getAttribute('max') || '', 10);
-        const minimum = Number.isSafeInteger(rawMinimum)
-            ? rawMinimum
-            : GHOST_SYSTEM_DEFAULT_MIN;
-        const maximum = Number.isSafeInteger(rawMaximum) && rawMaximum >= minimum
-            ? rawMaximum
-            : Math.max(minimum, GHOST_SYSTEM_DEFAULT_MAX);
-        return { minimum, maximum };
-    }
-
-    function clampInteger(value, minimum, maximum) {
-        const safeMinimum = Number.isFinite(minimum)
-            ? Math.floor(minimum)
-            : GHOST_SYSTEM_DEFAULT_MIN;
-        const safeMaximum = Number.isFinite(maximum) && maximum >= safeMinimum
-            ? Math.floor(maximum)
-            : Math.max(safeMinimum, GHOST_SYSTEM_DEFAULT_MAX);
-        const parsed = Number.isFinite(value) ? Math.round(value) : safeMinimum;
-        return Math.max(safeMinimum, Math.min(safeMaximum, parsed));
-    }
-
-    function normalizeGhostSystemSamples(rawSamples) {
-        const samplesBySystem = new Map();
-        if (Array.isArray(rawSamples)) {
-            rawSamples.forEach((sample) => {
-                const system = Math.round(Number(sample?.system));
-                const returnMs = Number(sample?.returnMs);
-                if (!Number.isSafeInteger(system) || !Number.isFinite(returnMs)) return;
-                samplesBySystem.set(system, {
-                    system,
-                    returnMs,
-                    returnTime: String(sample?.returnTime || ''),
-                });
-            });
+    function checkGhostMoon(settings, expectedUrl) {
+        if (!expectedUrl || new URL(expectedUrl).origin !== window.location.origin) {
+            throw new Error('Ghost : univers différent du lien configuré. Aucun envoi.');
         }
-        return [...samplesBySystem.values()].sort((left, right) => left.system - right.system);
+        const meta = name => document.querySelector('meta[name="ogame-planet-' + name + '"]')?.content?.trim();
+        const type = meta('type')?.toLowerCase();
+        const coords = meta('coordinates')?.replace(/[\s\[\]]/g, '');
+        if (type !== 'moon' || coords !== settings.origin) {
+            throw new Error('Ghost : lune ' + settings.origin + ' requise. Départ détecté : ' +
+                (type === 'planet' ? 'planète ' : type === 'moon' ? 'lune ' : 'type inconnu ') +
+                (coords || 'inconnu') + '. Aucun envoi.');
+        }
     }
 
-    function addGhostSystemSample(rawSamples, sample) {
-        return normalizeGhostSystemSamples([
-            ...(Array.isArray(rawSamples) ? rawSamples : []),
-            sample,
-        ]);
+    function ghostRouteMatches(run, system, speedPercent) {
+        const { galaxy } = ghostOrigin(run.ghostSettings);
+        const value = selector => Number(document.querySelector(selector)?.value);
+        const dispatcher = unsafeWindow?.fleetDispatcher;
+        const destination = dispatcher?.targetPlanet;
+        return value('#galaxy') === galaxy && value(GHOST_SYSTEM_SELECTOR) === system &&
+            value(GHOST_POSITION_SELECTOR) === GHOST_TARGET_POSITION &&
+            Number(dispatcher?.mission) === 6 &&
+            Number(dispatcher?.realSpeedPercent) === speedPercent / 10 &&
+            Number(dispatcher?.speedPercent) === speedPercent / 10 &&
+            (!destination || (Number(destination.galaxy) === galaxy &&
+                Number(destination.system) === system && Number(destination.position) === GHOST_TARGET_POSITION));
     }
 
-    function chooseNextGhostSystem(run, samples, targetMs) {
-        const rawMinimum = Math.round(Number(run.ghostSystemMinimum));
-        const rawMaximum = Math.round(Number(run.ghostSystemMaximum));
-        const minimum = Number.isSafeInteger(rawMinimum)
-            ? rawMinimum
-            : GHOST_SYSTEM_DEFAULT_MIN;
-        const maximum = Number.isSafeInteger(rawMaximum) && rawMaximum >= minimum
-            ? rawMaximum
-            : Math.max(minimum, GHOST_SYSTEM_DEFAULT_MAX);
-        const initial = clampInteger(
-            Number(run.ghostSystemInitial),
-            minimum,
-            maximum
-        );
-        const sampledSystems = new Set(samples.map((sample) => sample.system));
-        const makeSelection = (system, patch = {}) => ({
-            system: clampInteger(system, minimum, maximum),
-            patch,
-        });
+    function ghostFlightSnapshot() {
+        const read = selector => {
+            const node = document.querySelector(selector);
+            return String(node?.innerText || node?.textContent || '').replace(/\s+/g, ' ').trim();
+        };
+        const time = read(GHOST_RETURN_TIME_SELECTOR);
+        const parts = /^(\d+):([0-5]\d):([0-5]\d)$/.exec(read('#duration'));
+        const seconds = parts ? Number(parts[1]) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) : null;
+        return { time, seconds, at: Date.now() };
+    }
 
-        if (!sampledSystems.has(initial)) return makeSelection(initial);
+    // Une horloge qui avance d’une seconde ne prouve pas un nouveau calcul.
+    function isNewGhostFlight(before, after, returnMs) {
+        if (!before?.time) return true;
+        if (before.time === after.time) return false;
+        if (before.seconds !== null && after.seconds !== null) return before.seconds !== after.seconds;
+        const previousMs = before.returnMs;
+        return !Number.isFinite(previousMs) ||
+            Math.abs((returnMs - after.at) - (previousMs - before.at)) > 2000;
+    }
 
-        const bracketCandidates = [];
-        for (let index = 1; index < samples.length; index += 1) {
-            const left = samples[index - 1];
-            const right = samples[index];
-            const leftDelta = left.returnMs - targetMs;
-            const rightDelta = right.returnMs - targetMs;
-            if (leftDelta * rightDelta <= 0 && right.system - left.system > 1) {
-                bracketCandidates.push({ left, right });
+    async function waitForGhostFlight(run, system, speedPercent, before) {
+        const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
+        const initialTime = ghostFlightSnapshot().time;
+        let stable = null;
+        while (Date.now() < deadline) {
+            if (!getActiveRun(run.runId)) return null;
+            checkGhostMoon(run.ghostSettings, run.ghostOriginUrl);
+            const sample = ghostFlightSnapshot();
+            const returnMs = parseGhostReturnTimeMs(sample.time);
+            // À trajet inchangé, exiger soit une durée aller cohérente, soit
+            // une horloge qui évolue réellement. Un texte figé ne suffit pas.
+            const consistent = sample.seconds === null
+                ? (Boolean(before?.time) || sample.time !== initialTime)
+                : sample.seconds > 0 && Math.abs(returnMs - sample.at - 2000 * sample.seconds) <= 30000;
+            if (consistent && returnMs > sample.at && ghostRouteMatches(run, system, speedPercent) &&
+                isNewGhostFlight(before, sample, returnMs)) {
+                if (stable && Math.abs(stable.returnMs - returnMs) <= 1500 &&
+                    stable.seconds === sample.seconds && sample.at - stable.at >= 300) {
+                    return { ...sample, system, speedPercent, returnMs };
+                }
+                if (!stable || Math.abs(stable.returnMs - returnMs) > 1500 || stable.seconds !== sample.seconds) {
+                    stable = { ...sample, returnMs };
+                }
+            } else stable = null;
+            await delay(100);
+        }
+        throw new Error('Ghost : trajet, vitesse ou heure de retour non actualisés par OGame. Aucun envoi.');
+    }
+
+    // La distance augmente de chaque côté de la lune, jusqu’au bord ou
+    // au demi-tour. Les systèmes sautés par le jeu diffèrent selon le côté.
+    function nextGhostSystem(settings, initial, samples, targetMs) {
+        const origin = ghostOrigin(settings).system;
+        const size = settings.systems;
+        const wrap = system => (system - 1 + size) % size + 1;
+        const bySystem = new Map(samples.map(s => [s.system, s.returnMs]));
+        const distance = system => Math.abs(system - origin);
+        const firstSide = Math.sign(initial - origin) *
+            (settings.circular && distance(initial) > size / 2 ? -1 : 1) || 1;
+        for (const side of [firstSide, -firstSide]) {
+            const limit = settings.circular ? Math.floor(size / 2) : side > 0 ? size - origin : origin - 1;
+            if (!limit) continue;
+            let low = 0, high = limit;
+            for (let step = 0; step <= limit; step++) {
+                const value = bySystem.get(wrap(origin + step * side));
+                if (value == null) continue;
+                if (value < targetMs) low = step + 1;
+                else high = Math.min(high, step - 1);
             }
-        }
-        bracketCandidates.sort(
-            (first, second) =>
-                (first.right.system - first.left.system) -
-                (second.right.system - second.left.system)
-        );
-        for (const bracket of bracketCandidates) {
-            const midpoint = Math.floor((bracket.left.system + bracket.right.system) / 2);
-            if (!sampledSystems.has(midpoint)) return makeSelection(midpoint);
-        }
-
-        const immediateProbes = [initial - 1, initial + 1]
-            .filter((system) => system >= minimum && system <= maximum);
-        const missingProbe = immediateProbes.find((system) => !sampledSystems.has(system));
-        if (missingProbe !== undefined) return makeSelection(missingProbe);
-
-        const initialSample = samples.find((sample) => sample.system === initial);
-        let direction = Number(run.ghostSystemSearchDirection);
-        if (direction !== -1 && direction !== 1) {
-            const neighbors = samples.filter(
-                (sample) => Math.abs(sample.system - initial) === 1
-            );
-            neighbors.sort((left, right) => {
-                const scoreDifference =
-                    Math.abs(left.returnMs - targetMs) - Math.abs(right.returnMs - targetMs);
-                if (scoreDifference !== 0) return scoreDifference;
-                const targetIsLater = targetMs >= (initialSample?.returnMs || targetMs);
-                return targetIsLater
-                    ? right.returnMs - left.returnMs
-                    : left.returnMs - right.returnMs;
-            });
-            direction = neighbors[0]?.system < initial ? -1 : 1;
-        }
-
-        let projectionWasHandled = Boolean(run.ghostSystemProjectionUsed);
-        if (!projectionWasHandled && initialSample) {
-            const directionSample = samples.find(
-                (sample) => sample.system === initial + direction
-            );
-            const targetDifference = targetMs - initialSample.returnMs;
-            const measuredDifference = directionSample
-                ? directionSample.returnMs - initialSample.returnMs
-                : 0;
-            const measuredMovesTowardTarget =
-                Math.sign(measuredDifference) === Math.sign(targetDifference) &&
-                Math.abs(measuredDifference) >= 1000;
-            const estimatedDistance = Math.max(
-                2,
-                Math.round(
-                    measuredMovesTowardTarget
-                        ? Math.abs(targetDifference / measuredDifference)
-                        : Math.abs(targetDifference) / GHOST_SYSTEM_APPROX_STEP_MS
-                )
-            );
-            const projectedSystem = clampInteger(
-                initial + direction * estimatedDistance,
-                minimum,
-                maximum
-            );
-            projectionWasHandled = true;
-            if (!sampledSystems.has(projectedSystem)) {
-                return makeSelection(projectedSystem, {
-                    ghostSystemSearchDirection: direction,
-                    ghostSystemSearchStep: Math.max(2, estimatedDistance * 2),
-                    ghostSystemProjectionUsed: true,
-                });
-            }
-        }
-
-        const localMinimumCandidate = findGhostLocalMinimumRefinement(
-            samples,
-            sampledSystems,
-            targetMs
-        );
-        if (localMinimumCandidate !== null) {
-            return makeSelection(localMinimumCandidate, {
-                ghostSystemSearchDirection: direction,
-                ghostSystemProjectionUsed: projectionWasHandled,
-            });
-        }
-
-        const step = Math.max(2, Math.floor(Number(run.ghostSystemSearchStep) || 2));
-        const preferredExpansion = findGhostExpansionCandidate(
-            initial,
-            direction,
-            step,
-            minimum,
-            maximum,
-            sampledSystems
-        );
-        if (preferredExpansion) {
-            return makeSelection(preferredExpansion.system, {
-                ghostSystemSearchDirection: direction,
-                ghostSystemSearchStep: preferredExpansion.nextStep,
-                ghostSystemProjectionUsed: projectionWasHandled,
-            });
-        }
-
-        if (!run.ghostSystemSearchTriedOpposite) {
-            const oppositeDirection = -direction;
-            const oppositeExpansion = findGhostExpansionCandidate(
-                initial,
-                oppositeDirection,
-                2,
-                minimum,
-                maximum,
-                sampledSystems
-            );
-            if (oppositeExpansion) {
-                return makeSelection(oppositeExpansion.system, {
-                    ghostSystemSearchDirection: oppositeDirection,
-                    ghostSystemSearchStep: oppositeExpansion.nextStep,
-                    ghostSystemSearchTriedOpposite: true,
-                    ghostSystemProjectionUsed: projectionWasHandled,
-                });
-            }
-        }
-
-        const refinementCandidate = findGhostNearestRefinement(
-            samples,
-            sampledSystems,
-            targetMs
-        );
-        return refinementCandidate === null
-            ? null
-            : makeSelection(refinementCandidate, {
-                ghostSystemProjectionUsed: projectionWasHandled,
-            });
-    }
-
-    function findGhostExpansionCandidate(
-        initial,
-        direction,
-        startingStep,
-        minimum,
-        maximum,
-        sampledSystems
-    ) {
-        let step = Math.max(1, startingStep);
-        for (let attempt = 0; attempt < 16; attempt += 1) {
-            const system = clampInteger(initial + direction * step, minimum, maximum);
-            if (!sampledSystems.has(system)) {
-                return {
-                    system,
-                    nextStep: Math.min(maximum - minimum + 1, step * 2),
-                };
-            }
-            if (system === minimum || system === maximum) return null;
-            step *= 2;
+            if (low > high) continue;
+            const projected = settings.circular ? Math.min(distance(initial), size - distance(initial)) : distance(initial);
+            const step = projected >= low && projected <= high ? projected : Math.floor((low + high) / 2);
+            return wrap(origin + side * step);
         }
         return null;
     }
 
-    function findGhostLocalMinimumRefinement(samples, sampledSystems, targetMs) {
-        const smallestReturn = samples.reduce(
-            (minimum, sample) => Math.min(minimum, sample.returnMs),
-            Number.POSITIVE_INFINITY
-        );
-        if (targetMs >= smallestReturn) return null;
-
-        const candidates = [];
-        for (let index = 1; index < samples.length - 1; index += 1) {
-            const left = samples[index - 1];
-            const center = samples[index];
-            const right = samples[index + 1];
-            if (center.returnMs > left.returnMs || center.returnMs > right.returnMs) continue;
-            if (center.system - left.system > 1) {
-                candidates.push({
-                    gap: center.system - left.system,
-                    system: Math.floor((left.system + center.system) / 2),
+    async function findGhostFlight(run) {
+        const { runId, ghostSettings: settings, ghostSlowestSpeed: slowest } = run;
+        const targetMs = getGhostTargetMs(run);
+        const systemField = await waitForElement(GHOST_SYSTEM_SELECTOR, { timeoutMs: ELEMENT_TIMEOUT_MS });
+        let firstSpeed = 10;
+        let trials = 0;
+        while (firstSpeed <= 100 && trials < GHOST_SYSTEM_SEARCH_MAX_ITERATIONS) {
+            const guess = calculateGhostCoordinateSuggestion(targetMs, slowest, settings, firstSpeed);
+            if (!guess?.withinTolerance) break;
+            const samples = [];
+            let system = guess.system;
+            while (system !== null && trials < GHOST_SYSTEM_SEARCH_MAX_ITERATIONS) {
+                if (!getActiveRun(runId)) return;
+                checkGhostMoon(settings, run.ghostOriginUrl);
+                const speed = guess.speedPercent;
+                const alreadySelected = ghostRouteMatches(run, system, speed);
+                const before = ghostFlightSnapshot();
+                before.returnMs = parseGhostReturnTimeMs(before.time);
+                updateRun(runId, {
+                    ghostSystemSearchIteration: ++trials,
+                    message: 'Ghost — essai ' + trials + ' · système ' + system + ' à ' + speed + ' %…',
                 });
+                refreshUi();
+                if (Number(systemField.value) !== system) setFormControlValue(systemField, String(system));
+                if (!samples.length) await setOgameFleetSpeedPercent(speed, runId);
+                if (!getActiveRun(runId)) return;
+                await delay(getRandomDelayMs(GHOST_DELAY_MIN_MS, GHOST_DELAY_MAX_MS));
+                const sample = await waitForGhostFlight(run, system, speed, alreadySelected ? null : before);
+                if (!sample) return;
+                if (isGhostReturnWithinTolerance(sample.returnMs, targetMs, settings)) {
+                    updateRun(runId, {
+                        phase: 'ghost-load-all-resources',
+                        ghostFlight: sample,
+                        ghostPendingDelayMs: getExactRandomDelayMs(GHOST_FINAL_DELAY_MIN_MS, GHOST_FINAL_DELAY_MAX_MS),
+                        ghostPendingDelayLabel: 'la vérification du retour',
+                        message: 'Retour vérifié dans OGame. Préparation des ressources.',
+                    });
+                    refreshUi();
+                    return;
+                }
+                samples.push(sample);
+                system = nextGhostSystem(settings, guess.system, samples, targetMs);
             }
-            if (right.system - center.system > 1) {
-                candidates.push({
-                    gap: right.system - center.system,
-                    system: Math.floor((center.system + right.system) / 2),
-                });
-            }
+            firstSpeed = guess.speedPercent + 10;
         }
-        candidates.sort((left, right) => right.gap - left.gap);
-        return candidates.find((candidate) => !sampledSystems.has(candidate.system))?.system ?? null;
-    }
-
-    function findGhostNearestRefinement(samples, sampledSystems, targetMs) {
-        if (samples.length < 2) return null;
-        const ranked = [];
-        for (let index = 1; index < samples.length; index += 1) {
-            const left = samples[index - 1];
-            const right = samples[index];
-            const gap = right.system - left.system;
-            if (gap <= 1) continue;
-            const score = Math.min(
-                Math.abs(left.returnMs - targetMs),
-                Math.abs(right.returnMs - targetMs)
-            );
-            ranked.push({
-                score,
-                gap,
-                system: Math.floor((left.system + right.system) / 2),
-            });
-        }
-        ranked.sort((left, right) => left.score - right.score || right.gap - left.gap);
-        return ranked.find((candidate) => !sampledSystems.has(candidate.system))?.system ?? null;
-    }
-
-    function createGhostSystemSearchError(samples, targetMs) {
-        const nearest = [...samples].sort(
-            (left, right) =>
-                Math.abs(left.returnMs - targetMs) - Math.abs(right.returnMs - targetMs)
-        )[0];
-        if (!nearest) {
-            return new Error('La triangulation Ghost n’a produit aucune heure de retour exploitable.');
-        }
-        const differenceMinutes = Math.abs(nearest.returnMs - targetMs) / 60000;
-        return new Error(
-            `Aucun système testé n’atteint la plage de ±15 minutes. Meilleur résultat : ` +
-            `système ${nearest.system}, retour ${formatGhostReturnTimeWithJapan(nearest.returnTime, nearest.returnMs)}, écart ` +
-            `${differenceMinutes.toFixed(1)} minute(s).`
-        );
-    }
-
-    async function prepareGhostFinalSend(runId, sample, iteration) {
-        const run = getActiveRun(runId);
-        if (!run) return;
-        const differenceMinutes = Math.abs(
-            sample.returnMs - getGhostTargetMs(run)
-        ) / 60000;
-        updateRun(runId, {
-            phase: 'ghost-load-all-resources',
-            ghostReturnTime: sample.returnTime,
-            ghostMatchedSystem: sample.system,
-            ghostSystemSearchIteration: iteration,
-            ghostPendingDelayMs: getExactRandomDelayMs(
-                GHOST_FINAL_DELAY_MIN_MS,
-                GHOST_FINAL_DELAY_MAX_MS
-            ),
-            ghostPendingDelayLabel: 'la fin de la triangulation du système',
-            message:
-                `Ghost — action 5/6 terminée : système ${sample.system} retenu, ` +
-                `retour ${formatGhostReturnTimeWithJapan(sample.returnTime, sample.returnMs)}, ` +
-                `écart ${differenceMinutes.toFixed(1)} minute(s) avec la cible ` +
-                `${formatGhostDateTimeWithJapan(getGhostTargetMs(run))}. ` +
-                'Courte pause avant le chargement des ressources.',
-        });
-        refreshUi();
+        throw new Error('Ghost : aucun retour vérifié à ±' + settings.toleranceMinutes + ' min après ' + trials + ' essai(s). Aucun envoi.');
     }
 
     async function startExpeditionV2Automation(options = {}) {
@@ -8865,8 +8426,7 @@
                 'ghost-wait-destination-page': 'Action 4/6 — attendre la page de destination',
                 'ghost-set-position': 'Action 4/6 — renseigner la position 16',
                 'ghost-select-mission': 'Action 4/6 — sélectionner Espionner',
-                'ghost-set-system':
-                    `Action 5/6 — saisir le système ${run.ghostSuggestedCoordinate?.system ?? 'calculé'}`,
+                'ghost-set-system': 'Action 5/6 — vérifier le système et la vitesse',
                 'ghost-load-all-resources': 'Action 6/6 (1/2) — charger toutes les ressources',
                 'ghost-send-fleet': 'Action 6/6 (2/2) — envoyer la flotte',
                 'ghost-completed': 'Ghost terminé',
@@ -8874,20 +8434,25 @@
             actionLabel = labels[run.phase] || `Phase inconnue : ${run.phase}`;
         }
 
-        const targetDateTime = formatGhostDateTimeWithJapan(
-            getGhostTargetMs(run)
-        );
-        const suggested = run.ghostSuggestedCoordinate;
-        const suggestedCoordinate = suggested &&
-            Number.isSafeInteger(Number(suggested.galaxy)) &&
-            Number.isSafeInteger(Number(suggested.system)) &&
-            Number.isSafeInteger(Number(suggested.position))
-            ? `Coordonnée proposée : ${suggested.galaxy}.${suggested.system}.${suggested.position}`
-            : '';
-        const message = typeof run.message === 'string' ? run.message : '';
-        return `Ghost — cible France ${targetDateTime}\n${actionLabel}` +
-            (suggestedCoordinate ? `\n${suggestedCoordinate}` : '') +
-            (message ? `\n${message}` : '');
+        const targetMs = getGhostTargetMs(run);
+        const settings = run.ghostSettings || GHOST_DEFAULTS;
+        const flight = run.ghostFlight;
+        const route = flight || run.ghostSuggestedCoordinate;
+        const lines = [
+            'Ghost · lune ' + settings.origin + ' · ±' + settings.toleranceMinutes + ' min',
+            actionLabel,
+            'Cible : ' + formatGhostDateTimeWithJapan(targetMs),
+        ];
+        if (route) {
+            lines.push((flight ? 'Trajet vérifié : ' : 'Proposition : ') +
+                [ghostOrigin(settings).galaxy, route.system, GHOST_TARGET_POSITION].join(':') +
+                ' · ' + route.speedPercent + ' %');
+            const eta = flight ? flight.returnMs : route.returnTimestamp;
+            if (Number.isFinite(eta)) lines.push((flight ? 'Retour OGame : ' : 'Estimation : ') +
+                formatGhostDateTimeWithJapan(eta) + ' · ' + ghostDelta(eta, targetMs));
+        }
+        if (run.message) lines.push(run.message);
+        return lines.join('\n');
     }
 
     function formatConstructionDebugProgress(run) {
@@ -8967,6 +8532,7 @@
                 largeTransporterCapacity: CONSTRUCTION_LARGE_TRANSPORTER_CAPACITY,
                 repatriationCompletionDelaySeconds: 0,
                 attackCounters: {},
+                ghostSettings: GHOST_DEFAULTS,
             };
         }
 
@@ -9024,6 +8590,7 @@
             smallTransporterCapacity,
             largeTransporterCapacity,
             attackCounters,
+            ghostSettings: normalizedProfileId === 8 ? parseGhostSettings(stored.ghostSettings) : undefined,
         };
     }
 
@@ -9086,6 +8653,7 @@
 
         GM_setValue(CONFIG_KEYS[normalizedProfileId], {
             links: config.links.slice(0, getProfileLinkLimit(normalizedProfileId)),
+            ...(normalizedProfileId === 8 ? { ghostSettings: parseGhostSettings(config.ghostSettings) } : {}),
             repeat: Boolean(config.repeat),
             startUrl:
                 normalizedProfileId === 2 ? validateHttpUrl(config.startUrl) || '' : '',
@@ -9571,44 +9139,6 @@
         }
 
         throw new ElementNotFoundError(selector, options.timeoutMs);
-    }
-
-    async function readGhostReturnTime(timeoutMs) {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-            const element = document.querySelector(GHOST_RETURN_TIME_SELECTOR);
-            const value = element
-                ? String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim()
-                : '';
-            if (value) return value;
-            await delay(75);
-        }
-
-        throw new Error(
-            `Impossible de lire l’heure de retour dans ${GHOST_RETURN_TIME_SELECTOR} ` +
-            `après ${timeoutMs} ms.`
-        );
-    }
-
-    async function readGhostReturnTimeAfterSystemChange(previousValue, timeoutMs) {
-        const normalizedPrevious = String(previousValue || '').replace(/\s+/g, ' ').trim();
-        const deadline = Date.now() + timeoutMs;
-        let latestValue = '';
-
-        while (Date.now() < deadline) {
-            const element = document.querySelector(GHOST_RETURN_TIME_SELECTOR);
-            latestValue = element
-                ? String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim()
-                : '';
-            if (latestValue && latestValue !== normalizedPrevious) return latestValue;
-            await delay(75);
-        }
-
-        if (latestValue) return latestValue;
-        throw new Error(
-            `Impossible de relire l’heure de retour dans ${GHOST_RETURN_TIME_SELECTOR} ` +
-            `après la modification du système.`
-        );
     }
 
     async function waitForExpeditionV2TemplateOption(dropdownId, timeoutMs) {
