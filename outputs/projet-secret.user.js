@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.23.37
+// @version      6.24.0
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.23.37';
+    const SCRIPT_VERSION = '6.24.0';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -74,6 +74,85 @@
     const ELEMENT_TIMEOUT_MS = 7000;
     const ACTION_DELAY_FACTOR = 0.7;
     const MAX_CONSTRUCTION_ORDERS = 13;
+    const BUILDING_BATCH_SIZE = 5;
+    // Coûts de base hors bonus : métal, cristal, deutérium ; facteur en centièmes.
+    // https://board.fr.ogame.gameforge.com/index.php?thread/710820-options-formules/
+    const BUILDING_COSTS = {
+        metal: ['Mine de métal', 60, 15, 0, 150],
+        crystal: ['Mine de cristal', 48, 24, 0, 160],
+        deuterium: ['Synthétiseur de deutérium', 225, 75, 0, 150],
+        solar: ['Centrale électrique solaire', 75, 30, 0, 150],
+        fusion: ['Centrale électrique de fusion', 900, 360, 180, 180],
+        metalStorage: ['Hangar de métal', 1000, 0, 0, 200],
+        crystalStorage: ['Hangar de cristal', 1000, 500, 0, 200],
+        deuteriumStorage: ['Réservoir de deutérium', 1000, 1000, 0, 200],
+        robotics: ['Usine de robots', 400, 120, 200, 200],
+        nanite: ['Usine de nanites', 1000000, 500000, 100000, 200],
+        shipyard: ['Chantier spatial', 400, 200, 100, 200],
+        laboratory: ['Laboratoire de recherche', 200, 400, 200, 200],
+        depot: ['Dépôt de ravitaillement', 20000, 40000, 0, 200],
+        terraformer: ['Terraformeur', 0, 50000, 100000, 200],
+        dock: ['Dock spatial', 200, 0, 50, 500],
+        // Formes de vie : facteur exponentiel et multiplication par le niveau.
+        // https://sidian.app/s/ogame-wiki/lifeforms/formulas
+        lf11101: ['Secteur résidentiel', 7, 2, 0, 120],
+        lf11102: ['Ferme biosphérique', 5, 2, 0, 123],
+        lf11103: ['Centre de recherche', 20000, 25000, 10000, 130],
+        lf11104: ['Académie des sciences', 5000, 3200, 1500, 170],
+        lf11105: ['Centre de neurocalibrage', 50000, 40000, 50000, 170],
+        lf11106: ['Extraction par fusion', 9000, 6000, 3000, 150],
+        lf11107: ['Réserve alimentaire', 25000, 13000, 7000, 109],
+        lf11108: ['Fusion à haute énergie', 50000, 25000, 15000, 150],
+        lf11109: ['Tour d’habitation', 75000, 20000, 25000, 109],
+        lf11110: ['Laboratoire de biotechnologie', 150000, 30000, 15000, 112],
+        lf11111: ['Metropolis', 80000, 35000, 60000, 150],
+        lf11112: ['Bouclier planétaire', 250000, 125000, 125000, 120],
+        lf12101: ['Enclave stoïque', 9, 3, 0, 120],
+        lf12102: ['Culture du cristal', 7, 2, 0, 120],
+        lf12103: ['Centre technologique runique', 40000, 10000, 15000, 130],
+        lf12104: ['Forge runique', 5000, 3800, 1000, 170],
+        lf12105: ['Orictorium', 50000, 40000, 50000, 165],
+        lf12106: ['Fusion magmatique', 10000, 8000, 1000, 140],
+        lf12107: ['Chambre de disruption', 20000, 15000, 10000, 120],
+        lf12108: ['Monument rocheux', 50000, 35000, 15000, 150],
+        lf12109: ['Raffinerie de cristaux', 85000, 44000, 25000, 140],
+        lf12110: ['Syntoniseur de deutérium', 120000, 50000, 20000, 140],
+        lf12111: ['Centre de recherche sur les minéraux', 250000, 150000, 100000, 180],
+        lf12112: ['Usine de traitement à haut rendement', 250000, 125000, 125000, 150],
+        lf13101: ['Chaîne de production', 6, 2, 0, 121],
+        lf13102: ['Usine de fusion de cellules', 5, 2, 0, 118],
+        lf13103: ['Centre de recherche en robotique', 30000, 20000, 10000, 130],
+        lf13104: ['Réseau d’actualisation', 5000, 3800, 1000, 180],
+        lf13105: ['Centre d’informatique quantique', 50000, 40000, 50000, 180],
+        lf13106: ['Centre d’assemblage automatisé', 7500, 7000, 1000, 130],
+        lf13107: ['Transformateur hyperpuissant', 35000, 15000, 10000, 150],
+        lf13108: ['Chaîne de production de micropuces', 50000, 20000, 30000, 107],
+        lf13109: ['Atelier de montage', 100000, 10000, 3000, 114],
+        lf13110: ['Synthétiseur à haut rendement', 100000, 40000, 20000, 150],
+        lf13111: ['Production de masse de puces', 55000, 50000, 30000, 150],
+        lf13112: ['Nanorobots réparateurs', 250000, 125000, 125000, 140],
+        lf14101: ['Refugium', 4, 3, 0, 121],
+        lf14102: ['Condensateur d’antimatière', 6, 3, 0, 120],
+        lf14103: ['Salle à vortex', 20000, 20000, 30000, 130],
+        lf14104: ['Maison du savoir', 7500, 5000, 800, 180],
+        lf14105: ['Forum de la transcendance', 60000, 30000, 50000, 180],
+        lf14106: ['Convecteur d’antimatière', 8500, 5000, 3000, 125],
+        lf14107: ['Laboratoire de clonage', 15000, 15000, 5000, 120],
+        lf14108: ['Accélérateur par chrysalide', 75000, 25000, 30000, 105],
+        lf14109: ['Biomodificateur', 87500, 25000, 30000, 120],
+        lf14110: ['Modulateur psionique', 150000, 30000, 30000, 150],
+        lf14111: ['Hangar de construction de vaisseau', 75000, 50000, 55000, 120],
+        lf14112: ['Supraréfracteur', 500000, 250000, 250000, 140],
+    };
+    const PLAN_TECH = {
+        metal: 1, crystal: 2, deuterium: 3, solar: 4, fusion: 12,
+        metalStorage: 22, crystalStorage: 23, deuteriumStorage: 24,
+        robotics: 14, nanite: 15, shipyard: 21, laboratory: 31, depot: 34, terraformer: 33, dock: 36,
+    };
+    const PLAN_RACES = ['Classiques', 'Humains', 'Roctas', 'Mécas', 'Kaelesh'];
+    const PLAN_FRESH_MS = 15 * 60 * 1000;
+    const planRace = key => key.startsWith('lf') ? Number(key[3]) : 0;
+    const planTech = key => PLAN_TECH[key] ?? Number(key.slice(2));
     const POST_ACTION_DELAY_MIN_MS = 700;
     const POST_ACTION_DELAY_MAX_MS = 1700;
     const LIFEFORM_DELAY_MIN_MS = POST_ACTION_DELAY_MIN_MS;
@@ -374,6 +453,7 @@
         await waitForDocumentReady();
         const params = new URL(window.location.href).searchParams;
         const component = params.get('component') || params.get('page');
+        if (component === 'lfbuildings') captureLifeformLevels();
         if (component === 'fleetdispatch' || document.querySelector('#speedPercentage')) {
             installMobileFleetSpeedSelector();
         }
@@ -1849,6 +1929,82 @@
                     -webkit-backdrop-filter: blur(24px) saturate(145%);
                 }
                 .construction-runner.open { display: block; animation: secret-enter .22s ease-out; }
+                .construction-runner [hidden] { display:none !important; }
+                .construction-modes, .plan-settings, .plan-heading, .plan-fields {
+                    display:flex; align-items:center; gap:9px;
+                }
+                .construction-modes {
+                    border-radius:13px; background:#0b1427; padding:4px; margin:12px 0 15px;
+                }
+                .construction-modes button, .plan-heading button {
+                    color:#cbd5e1; background:#243149; font-size:13px; font-weight:700;
+                    border-radius:10px; padding:9px 12px;
+                }
+                .construction-modes button { flex:1; background:transparent; }
+                .construction-modes [aria-pressed=true] { background:#334155; color:#fde68a; }
+                .construction-runner button:disabled { opacity:.45; cursor:not-allowed; }
+                .building-planner { font-size:13px; font-variant-numeric:tabular-nums; }
+                .building-planner h3 { font-size:14px; margin:12px 0 6px; color:#fde68a; }
+                .building-planner p { font-size:12px; margin:6px 0 10px; line-height:1.45; color:#cbd5e1; }
+                .building-planner label { min-width:0; color:#cbd5e1; font-size:12px; }
+                .building-planner select, .building-planner input { margin-top:5px; }
+                .plan-settings label:first-child { flex:2; }
+                .plan-settings label:last-child { flex:1; }
+                .plan-heading { justify-content:space-between; margin-top:10px; }
+                .plan-item, .plan-totals {
+                    margin:8px 0; padding:11px; border-radius:12px; border:1px solid #334155;
+                    background:#0f172aa6; overflow-wrap:anywhere;
+                }
+                .plan-fields { flex-wrap:wrap; }
+                .plan-fields label { flex:1; margin:0; }
+                .plan-fields label:first-child {
+                    flex:2 1 160px; font-size:14px; display:flex; align-items:center; gap:9px;
+                }
+                .plan-fields input[type=checkbox] {
+                    accent-color:#6ee7b7; width:20px; height:20px; margin:0; flex-shrink:0;
+                }
+                .plan-fields input:disabled { opacity:.45; }
+                .plan-status { color:#fcd34d; line-height:1.5; }
+                .plan-item[data-state=ready] .plan-status { color:#6ee7b7; }
+                .plan-item[data-state=ready] { border-color:#047857; }
+                .plan-item[data-state=short] .plan-status { color:#fda4af; }
+                .plan-item summary { cursor:pointer; margin-top:8px; color:#93c5fd; }
+                .plan-breakdown { line-height:1.7; font-size:12px; white-space:pre-line; }
+                .plan-totals { border-color:#64748b; background:#111f35; }
+                .plan-totals:empty { display:none; }
+                .plan-line { display:grid; gap:3px; padding:7px 0; line-height:1.5; }
+                .plan-line + .plan-line { border-top:1px solid #334155; }
+                .plan-line strong { color:#a7f3d0; font-size:12px; }
+                @media(max-width:540px) {
+                    .plan-fields label:first-child { flex-basis:100%; }
+                    .plan-settings { display:grid; grid-template-columns:minmax(0,1fr); gap:0; }
+                    .building-planner input { padding:9px 6px; }
+                }
+
+                .plan-goal, .plan-goal-level {
+                    display:grid; align-items:end; gap:8px; margin-top:9px;
+                    grid-template-columns:minmax(0,1fr) 80px 36px;
+                }
+                .plan-goal button {
+                    color:#fda4af; border-radius:9px; background:#4c2332; height:37px; margin-bottom:6px;
+                }
+                .plan-goal-level { grid-template-columns:minmax(0,1fr) repeat(3,84px); }
+                .plan-goal-level span { align-self:center; font-weight:650; }
+                .plan-goal-level label, .plan-goal label { min-width:0; }
+                .plan-origin:empty { display:none; }
+                .plan-contents { margin-top:8px; }
+                .building-planner details { margin:7px 0; }
+                .plan-status .plan-line strong { color:inherit; }
+                .building-planner .plan-settings > label { flex:1; }
+                .building-planner .plan-note { color:#fde68a; }
+                @media(max-width:540px) {
+                    .plan-goal-level { grid-template-columns:repeat(3,minmax(0,1fr)); }
+                    .plan-goal-level span { grid-column:1 / -1; }
+                    .plan-goal { grid-template-columns:minmax(0,1fr) 58px 32px; }
+                    .building-planner .plan-settings { grid-template-columns:repeat(2,minmax(0,1fr)); }
+                    .plan-settings > label:first-child { grid-column:1 / -1; }
+                }
+
                 .construction-kicker {
                     display: block;
                     margin-bottom: 3px;
@@ -2342,6 +2498,11 @@
                         </div>
                         <button type="button" class="close construction-runner-close" aria-label="Fermer">×</button>
                     </div>
+                    <div class="construction-modes" role="group" aria-label="Mode de construction">
+                        <button type="button" data-mode="manual" aria-pressed="true">Manuel</button>
+                        <button type="button" data-mode="planner" aria-pressed="false">Calculateur</button>
+                    </div>
+                    <div class="construction-manual">
                     <div class="construction-flow" aria-hidden="true">
                         <span>1 · Montants</span><span>2 · Transport</span>
                         <span>3 · Destination</span><span>4 · Exécution</span>
@@ -2383,9 +2544,58 @@
                     </div>
                     <div class="construction-calculation">1 exécution · Total réel : 0 · Petites : 0 · Grandes : 0</div>
                     <p class="field-help construction-capacity-help">Exemple : 3.3 M devient 3 300 000. Les capacités des vaisseaux se règlent dans les paramètres de Constructions.</p>
+                    </div>
+                    <div class="building-planner" hidden>
+                        <div class="plan-edit">
+                            <div class="plan-heading">
+                                <h3>01 · Planète mère</h3>
+                                <button type="button" class="plan-sync">Lire Empire</button>
+                            </div>
+                            <p class="plan-note" role="status">Lecture à la demande ou saisie manuelle. La Page de chargement doit activer la planète mère.</p>
+                            <label class="plan-source-row" hidden>Source des stocks et des vaisseaux
+                                <select class="plan-source"></select>
+                            </label>
+                            <p>Stock en millions · laisse les trois champs vides pour simuler.</p>
+                            <div class="construction-resource-grid">${planStockFields('plan-stock')}</div>
+                            <div class="plan-settings">
+                                <label>Transport
+                                    <select class="plan-ship"><option value="large">Grands · GT</option><option value="small">Petits · PT</option></select>
+                                </label>
+                                <label>PT disponibles<input class="plan-small" inputmode="numeric" placeholder="Libre"></label>
+                                <label>GT disponibles<input class="plan-large" inputmode="numeric" placeholder="Libre"></label>
+                            </div>
+                            <details><summary>Réserve à conserver sur la mère (millions)</summary>
+                                <p>Prévois du deutérium pour le carburant. Le coût des vols n’est pas déduit automatiquement.</p>
+                                <div class="construction-resource-grid">${planStockFields('plan-reserve')}</div>
+                            </details>
+                            <div class="plan-heading">
+                                <h3>02 · Objectifs par priorité</h3>
+                                <button type="button" class="plan-add">＋ Objectif</button>
+                            </div>
+                            <div class="plan-goals"></div>
+                            <p>Objectif vide = +5 niveaux. Un lot de 5 niveaux maximum par objectif et par planète. Le premier objectif passe avant les suivants.</p>
+                            <label>Ordre de financement
+                                <select class="plan-priority">
+                                    <option value="order">Ordre des destinations</option>
+                                    <option value="low">Niveaux les plus bas</option>
+                                    <option value="cheap">Moins de ressources à envoyer</option>
+                                </select>
+                            </label>
+                            <div class="plan-heading">
+                                <h3>03 · Destinations</h3>
+                                <button type="button" class="plan-all">Tout cocher</button>
+                            </div>
+                            <p>Stocks locaux en millions. Après une visite de Bâtiments de forme de vie, « Lire Empire » complète les niveaux absents pendant 15 min. Vérifie les niveaux déjà en file.</p>
+                            <div class="plan-destinations"></div>
+                        </div>
+                        <div class="plan-review" hidden></div>
+                        <div class="plan-totals" aria-live="polite"></div>
+                        <p>Bonus automatiques : Monument rocheux et Centre de recherche sur les minéraux des Roctas. Vérifie les coûts et le carburant dans le jeu. Seuls les transports seront lancés.</p>
+                    </div>
                     <div class="construction-runner-error" role="alert"></div>
                     <div class="actions">
                         <button type="button" class="save construction-runner-cancel">Annuler</button>
+                        <button type="button" class="save plan-back" hidden>Modifier</button>
                         <button type="button" class="start construction-runner-start">Démarrer</button>
                     </div>
                 </section>
@@ -2605,7 +2815,14 @@
             cancelPendingActionSequence(7);
             closeConstructionRunner();
         });
-        refs.constructionRunnerStart.addEventListener('click', launchConstructionFromRunner);
+        const planner = createBuildingPlanner(refs.constructionRunner, showConstructionRunnerError);
+        refs.constructionRunnerStart.addEventListener('click', () => {
+            if (!planner.active()) return launchConstructionFromRunner();
+            const orders = planner.reviewOrConfirm();
+            if (!orders) return;
+            closeConstructionRunner();
+            void startConstructionAutomation({ orders, planned: true });
+        });
         const constructionCommonAmountInputs = [
             refs.constructionCommonR1,
             refs.constructionCommonR2,
@@ -2918,6 +3135,7 @@
             refs.constructionOrdersList.replaceChildren();
             constructionCommonAmountInputs.forEach((input) => { input.value = '0'; });
             addConstructionOrderRow();
+            planner.reset(config);
             showConstructionRunnerError('');
             updateConstructionCalculation();
             refs.constructionRunner.classList.add('open');
@@ -3282,7 +3500,7 @@
                       : editingProfileId === 6
                         ? 'Une URL unique. Import clique sur le maximum, sur Payer, puis récupère l’objet.'
                       : editingProfileId === 7
-                          ? 'Configurez une Page de chargement et jusqu’à 13 destinations nommées. La Page de chargement précède chaque destination.'
+                          ? 'Utilisez une Page de chargement qui active la planète mère avant chaque transport. Ajoutez jusqu’à 13 liens de flotte vers les destinations, par ordre de priorité.'
                           : editingProfileId === 8
                             ? 'Une URL unique pour Ghost. Elle reste enregistrée dans le stockage privé de Tampermonkey.'
                           : editingProfileId === 9
@@ -7072,6 +7290,8 @@
             );
             orders.push({
                 selectedLinkIndex,
+                destinationUrl: parameters.planned ? sourceOrder.destinationUrl : undefined,
+                sourceCoords: parameters.planned ? sourceOrder.sourceCoords : undefined,
                 r1: amounts[0],
                 r2: amounts[1],
                 r3: amounts[2],
@@ -7098,6 +7318,7 @@
             nextProfileId: null,
             phase: 'construction-before-loading-page',
             constructionOrders: orders,
+            constructionSourceUrl: parameters.planned ? config.constructionLoadingUrl : undefined,
             constructionOrderIndex: 0,
             currentLinkIndex: firstOrder.selectedLinkIndex,
             constructionR1: firstOrder.r1,
@@ -7153,6 +7374,10 @@
                 const selectedLink = config.namedLinks[currentOrder?.selectedLinkIndex];
                 if (!currentOrder || !selectedLink) {
                     throw new Error('La destination Constructions de la ligne en cours n’existe plus.');
+                }
+                if (run.constructionSourceUrl && (config.constructionLoadingUrl !== run.constructionSourceUrl ||
+                    selectedLink.url !== currentOrder.destinationUrl)) {
+                    throw new Error('Les liens ont changé depuis la validation de la tournée. Relancez le calcul.');
                 }
 
                 if (Number(run.constructionPendingDelayMs) > 0) {
@@ -7242,6 +7467,10 @@
                 }
 
                 if (run.phase === 'construction-fill-transporters') {
+                    if (currentOrder.sourceCoords && (planCoordinates(planMeta('planet-coordinates')) !== currentOrder.sourceCoords ||
+                        planMeta('planet-type') !== 'planet')) {
+                        throw new Error('Départ différent de la planète mère de la tournée. Vérifie la Page de chargement.');
+                    }
                     const transporterType = normalizeConstructionTransporterType(
                         currentOrder.transporterType
                     );
@@ -7296,6 +7525,11 @@
                     });
                     if (!getActiveRun(runId)) return;
 
+                    if (run.constructionSourceUrl) {
+                        const selector = currentOrder.transporterType === 'large'
+                            ? CONSTRUCTION_LARGE_TRANSPORTER_SELECTOR : CONSTRUCTION_TRANSPORTER_SELECTOR;
+                        verifyPlannedAmount(selector, currentOrder.transporterCount, 'transporteurs');
+                    }
                     const pageExitPromise = waitForPageExit(3000, CONSTRUCTION_RESOURCE_SELECTORS.r1);
                     updateRun(runId, {
                         phase: 'construction-wait-resources-page',
@@ -7380,6 +7614,10 @@
                 }
 
                 if (run.phase === 'construction-send') {
+                    if (currentOrder.sourceCoords && (planCoordinates(planMeta('planet-coordinates')) !== currentOrder.sourceCoords ||
+                        planMeta('planet-type') !== 'planet')) {
+                        throw new Error('La planète de départ a changé. Envoi annulé.');
+                    }
                     if (!CONSTRUCTION_SEND_SELECTOR) {
                         await pauseConstructionForMissingActions(
                             runId,
@@ -7399,6 +7637,12 @@
                         clickable: true,
                     });
                     if (!getActiveRun(runId)) return;
+                    if (run.constructionSourceUrl) {
+                        verifyPlannedDestination(currentOrder.destinationUrl);
+                        for (const [key, selector] of Object.entries(CONSTRUCTION_RESOURCE_SELECTORS)) {
+                            verifyPlannedAmount(selector, currentOrder[key], key);
+                        }
+                    }
                     // Cette phase survit à une navigation : ne jamais rejouer un envoi incertain.
                     updateRun(runId, {
                         phase: 'construction-confirm-send',
@@ -9061,6 +9305,700 @@
             normalized.push({ name, url });
         }
         return normalized;
+    }
+
+    function planCoordinates(value) {
+        const match = /^\[?(\d{1,2}):(\d{1,3}):(\d{1,2})\]?$/.exec(String(value).trim());
+        const coords = match?.slice(1).map(Number);
+        return coords?.every(n => n > 0) ? coords.join(':') : '';
+    }
+
+    function planUrlCoordinates(value) {
+        const params = new URL(value, window.location.href).searchParams;
+        return planCoordinates(['galaxy', 'system', 'position'].map(key => params.get(key)).join(':'));
+    }
+
+    function verifyPlannedDestination(url) {
+        const expected = planUrlCoordinates(url);
+        const inputs = ['#galaxy', '#system', '#position'].map(key => document.querySelector(key)?.value);
+        if (expected && inputs.every(v => v != null) && planCoordinates(inputs.join(':')) !== expected) {
+            throw new Error('Constructions : coordonnées de destination différentes. Envoi annulé.');
+        }
+        const selected = document.querySelector('a[data-mission].selected, a[data-mission][aria-pressed="true"]');
+        if (selected && selected.dataset.mission !== '3') {
+            throw new Error('Constructions : la mission sélectionnée n’est pas Transporter. Envoi annulé.');
+        }
+    }
+
+    function planMeta(key) {
+        return document.querySelector('meta[name="ogame-' + key + '"]')?.content || '';
+    }
+
+    function planNatural(value) {
+        if (!/^\d+$/.test(String(value))) return null;
+        const n = Number(value);
+        return Number.isSafeInteger(n) ? n : null;
+    }
+
+    function lifeformCacheKey(coords) {
+        const player = planMeta('player-id');
+        return player && coords ? ['secretPlannerLF', window.location.origin, player, coords].join('|') : null;
+    }
+
+    function captureLifeformLevels() {
+        const key = lifeformCacheKey(planCoordinates(planMeta('planet-coordinates')));
+        if (!key || planMeta('planet-type') !== 'planet') return;
+        const levels = {};
+        for (const item of document.querySelectorAll('li[data-technology]')) {
+            const id = item.dataset.technology;
+            if (!Object.hasOwn(BUILDING_COSTS, 'lf' + id)) continue;
+            const n = planNatural(item.querySelector('.level[data-value]')?.dataset.value);
+            if (n != null) levels[id] = n;
+        }
+        const races = new Set(Object.keys(levels).map(id => Number(id[1])));
+        if (races.size === 1) GM_setValue(key, { levels, race: [...races][0], time: Date.now() });
+    }
+
+    function parseEmpirePlanets(html) {
+        // Lire uniquement le JSON du jeu ; ne jamais évaluer les scripts de la page.
+        const data = /createImperiumHtml\s*\(\s*["']#mainWrapper["']\s*,\s*["']#loading["']\s*,\s*(\{[\s\S]*?\})\s*,\s*[01]\s*\)/.exec(html);
+        if (!data) throw new Error('Vue Empire indisponible. Vérifie son accès ou complète les données à la main.');
+        const raw = JSON.parse(data[1]);
+        const planets = [];
+        const seen = new Set();
+        for (const planet of Object.values(raw.planets || {})) {
+            if (!planet || Number(planet.type) !== 1) continue;
+            const coords = planCoordinates(planet.coordinates) ||
+                planCoordinates([planet.galaxy, planet.system, planet.position].join(':'));
+            if (!coords || seen.has(coords)) throw new Error('Coordonnées Empire manquantes ou ambiguës.');
+            seen.add(coords);
+            const levels = {};
+            for (const key of Object.keys(BUILDING_COSTS)) {
+                const id = planTech(key);
+                const n = planNatural(planet[id] ?? planet.buildings?.[id] ??
+                    planet.lifeformBuildings?.[id] ?? planet.speciesBuildings?.[id]);
+                if (n != null && n <= 150) levels[id] = n;
+            }
+            let race = planNatural(planet.lifeformId ?? planet.lifeform?.id ?? planet.lifeform ??
+                planet.speciesId ?? planet.activeLifeform);
+            if (!(race >= 1 && race <= 4)) race = null;
+            const stock = ['metal', 'crystal', 'deuterium'].map(k => {
+                const v = planet[k] ?? planet.resources?.[k];
+                return planNatural(typeof v === 'number' ? Math.floor(v) : v);
+            });
+            planets.push({ coords, id: String(planet.id ?? ''), name: String(planet.name ?? coords),
+                levels, race, stock, small: planNatural(planet[202]), large: planNatural(planet[203]) });
+        }
+        if (!planets.length) throw new Error('Aucune planète lisible dans Empire. Ouvre la vue des planètes, pas des lunes.');
+        return planets;
+    }
+
+    async function readPlanEmpire() {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 12000);
+        try {
+            const url = new URL('/game/index.php?page=standalone&component=empire&planetType=0', window.location.origin);
+            const response = await fetch(url.href, {
+                credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', signal: controller.signal,
+            });
+            if (!response.ok) throw new Error('Lecture Empire impossible (' + response.status + ').');
+            const html = await response.text();
+            const account = /<meta\s+name=["']ogame-player-id["']\s+content=["'](\d+)["']/i.exec(html)?.[1];
+            if (account && planMeta('player-id') && account !== planMeta('player-id')) {
+                throw new Error('Compte modifié : recharge la page.');
+            }
+            const planets = parseEmpirePlanets(html);
+            for (const p of planets) {
+                const key = lifeformCacheKey(p.coords);
+                const cached = key && GM_getValue(key, null);
+                if (cached && Date.now() - cached.time < PLAN_FRESH_MS && (!p.race || cached.race === p.race)) {
+                    p.levels = { ...cached.levels, ...p.levels };
+                    p.race = cached.race;
+                }
+            }
+            return planets;
+        } finally {
+            window.clearTimeout(timer);
+        }
+    }
+
+    function planMillions(n) {
+        if (n == null) return '';
+        return (BigInt(n) / 1000000n + '.' + String(BigInt(n) % 1000000n).padStart(6, '0'))
+            .replace(/\.?0+$/, '');
+    }
+
+    function planStockFields(className) {
+        return ['Métal', 'Cristal', 'Deutérium'].map(label =>
+            '<label>' + label + '<input class="' + className + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0 M"></label>').join('');
+    }
+
+    function planBuildingOptions() {
+        return PLAN_RACES.map((name, race) =>
+            '<optgroup label="' + name + '">' + Object.entries(BUILDING_COSTS)
+                .filter(([key]) => planRace(key) === race)
+                .map(([key, [label]]) => '<option value="' + key + '">' + label + '</option>').join('') +
+            '</optgroup>').join('');
+    }
+
+    function verifyPlannedAmount(selector, expected, label) {
+        const input = document.querySelector(selector);
+        const raw = input?.value?.trim() || '';
+        if (!input || (raw && !/^\d+(?:[.,\s]\d{3})*$/.test(raw)) ||
+            readNonNegativeIntegerInput(input, label) !== expected) {
+            throw new Error('Constructions : quantité modifiée par le jeu (' + label + '). Envoi annulé.');
+        }
+    }
+
+    function createBuildingPlanner(runner, showError) {
+        const find = selector => runner.querySelector(selector);
+        const many = selector => [...runner.querySelectorAll(selector)];
+        const modes = many('[data-mode]');
+        const manual = find('.construction-manual');
+        const panel = find('.building-planner');
+        const editor = find('.plan-edit');
+        const review = find('.plan-review');
+        const summary = find('.plan-totals');
+        const list = find('.plan-destinations');
+        const stock = many('.plan-stock');
+        const reserves = many('.plan-reserve');
+        const limits = { small: find('.plan-small'), large: find('.plan-large') };
+        const vehicle = find('.plan-ship');
+        const priority = find('.plan-priority');
+        const all = find('.plan-all');
+        const sync = find('.plan-sync');
+        const note = find('.plan-note');
+        const source = find('.plan-source');
+        const add = find('.plan-add');
+        const start = find('.construction-runner-start');
+        const back = find('.plan-back');
+        const number = new Intl.NumberFormat('fr-FR');
+        const format = amounts => amounts.map((n, i) =>
+            ['Métal ', 'Cristal ', 'Deut. '][i] + (n == null ? '—' : number.format(n))).join('  ·  ');
+        const active = () => !panel.hidden;
+        const statuses = { done: 'Atteint', ready: 'Financé', local: 'Stock local suffisant',
+            short: 'Budget insuffisant', fleet: 'Flotte insuffisante', race: 'Espèce différente',
+            preview: 'Simulation', overflow: 'Montant hors limite' };
+        let config, fields, goals, planets, snapshotTime, reviewedOrders, generation = 0;
+        const mother = () => planets.find(p => p.coords === source.value);
+        const nameOf = key => BUILDING_COSTS[key][0];
+
+        function reset(settings) {
+            generation++;
+            sync.disabled = false;
+            config = settings;
+            planets = [];
+            goals = [];
+            snapshotTime = null;
+            source.replaceChildren();
+            find('.plan-source-row').hidden = true;
+            note.textContent = 'Lecture à la demande ou saisie manuelle. La Page de chargement doit activer la planète mère.';
+            [...stock, ...reserves, ...Object.values(limits)].forEach(input => { input.value = ''; });
+            vehicle.value = 'large';
+            priority.value = 'order';
+            list.replaceChildren();
+            find('.plan-goals').replaceChildren();
+            fields = config.namedLinks.map(({ name, url }, selectedLinkIndex) => {
+                const item = document.createElement('article');
+                item.className = 'plan-item';
+                item.innerHTML = `
+                    <div class="plan-fields"><label><input type="checkbox"><span></span></label></div>
+                    <p class="plan-origin"></p>
+                    <div class="plan-contents">
+                        <details><summary>Stock local et bonus</summary>
+                            <div class="construction-resource-grid">${planStockFields('plan-local')}</div>
+                            <div class="plan-settings">
+                                <label>Forme de vie<select class="plan-race">
+                                    <option value="">Non renseignée</option>
+                                    ${PLAN_RACES.map((race, i) => i ? '<option value="' + i + '">' + race + '</option>' : '').join('')}
+                                </select></label>
+                                <label>Monument rocheux<input class="plan-monument" inputmode="numeric" placeholder="Niv. 0"></label>
+                                <label>Centre minéraux<input class="plan-minerals" inputmode="numeric" placeholder="Niv. 0"></label>
+                            </div>
+                        </details>
+                        <div class="plan-levels"></div>
+                        <div class="plan-status"></div>
+                        <details class="plan-result" hidden><summary>Détail des coûts</summary><div class="plan-breakdown"></div></details>
+                    </div>`;
+                const get = selector => item.querySelector(selector);
+                const coords = planUrlCoordinates(url);
+                get('span').textContent = name + (coords ? ' · ' + coords : '');
+                const toggle = get('input');
+                toggle.checked = selectedLinkIndex === 0;
+                list.appendChild(item);
+                return { item, toggle, selectedLinkIndex, name, url, coords, levels: new Map(),
+                    contents: get('.plan-contents'), origin: get('.plan-origin'),
+                    local: [...item.querySelectorAll('.plan-local')], race: get('.plan-race'),
+                    monument: get('.plan-monument'), minerals: get('.plan-minerals'),
+                    status: get('.plan-status'), details: get('.plan-result'), breakdown: get('.plan-breakdown') };
+            });
+            setMode(false);
+            addGoal('metal');
+            runner.scrollTop = 0;
+        }
+
+        function addGoal(key) {
+            const row = document.createElement('div');
+            row.className = 'plan-goal';
+            row.innerHTML = `<label>Bâtiment<select class="plan-building">${planBuildingOptions()}</select></label>
+                <label>Cible<input class="plan-objective" inputmode="numeric" maxlength="3" placeholder="+5"></label>
+                <button type="button" aria-label="Retirer cet objectif">×</button>`;
+            const goal = { row, building: row.querySelector('select'), target: row.querySelector('input') };
+            goal.building.value = key;
+            goals.push(goal);
+            find('.plan-goals').appendChild(row);
+            for (const f of fields) {
+                const box = document.createElement('div');
+                box.className = 'plan-goal-level';
+                box.innerHTML = `<span></span>
+                    <label>Actuel<input class="plan-current" inputmode="numeric" maxlength="3" placeholder="Niv."></label>
+                    <label>Cible<input class="plan-target" inputmode="numeric" maxlength="3" placeholder="+5"></label>
+                    <label>Réduc. %<input class="plan-rate" inputmode="decimal" placeholder="Auto"></label>`;
+                const [current, target, rate] = box.querySelectorAll('input');
+                f.item.querySelector('.plan-levels').appendChild(box);
+                f.levels.set(goal, { box, current, target, rate });
+            }
+            row.querySelector('button').onclick = () => {
+                if (goals.length === 1) return;
+                for (const f of fields) {
+                    f.levels.get(goal).box.remove();
+                    f.levels.delete(goal);
+                }
+                row.remove();
+                goals.splice(goals.indexOf(goal), 1);
+                updateGoalControls();
+                calculate();
+            };
+            goal.building.addEventListener('input', () => updateBuilding(goal));
+            updateBuilding(goal);
+            updateGoalControls();
+        }
+
+        function updateGoalControls() {
+            for (const g of goals) g.row.querySelector('button').disabled = goals.length === 1;
+            add.disabled = goals.length >= 8;
+        }
+
+        function updateBuilding(goal) {
+            const key = goal.building.value;
+            for (const f of fields) {
+                const inputs = f.levels.get(goal);
+                inputs.box.querySelector('span').textContent = nameOf(key);
+                inputs.current.value = f.planet?.levels[planTech(key)] ?? '';
+                inputs.rate.value = inputs.target.value = '';
+            }
+        }
+
+        function setMode(planning) {
+            manual.hidden = planning;
+            panel.hidden = !planning;
+            modes.forEach(button => button.setAttribute('aria-pressed',
+                String((button.dataset.mode === 'planner') === planning)));
+            edit();
+        }
+
+        function edit() {
+            reviewedOrders = null;
+            back.hidden = review.hidden = true;
+            editor.hidden = false;
+            showError('');
+            start.disabled = false;
+            start.textContent = active() ? 'Vérifier la tournée' : 'Démarrer';
+            if (active()) calculate();
+        }
+
+        function loadMother() {
+            const p = mother();
+            stock.forEach((input, i) => { input.value = planMillions(p?.stock[i]); });
+            for (const kind of ['small', 'large']) limits[kind].value = p?.[kind] ?? '';
+            for (const f of fields) {
+                f.toggle.disabled = Boolean(p && p.coords === f.coords);
+                if (f.toggle.disabled) f.toggle.checked = false;
+                f.origin.textContent = f.toggle.disabled ? 'Planète mère · exclue' :
+                    f.planet ? 'Empire : ' + format(f.planet.stock) +
+                        (f.planet.race ? ' · ' + PLAN_RACES[f.planet.race] : ' · Espèce à vérifier') :
+                    planets.length ? 'Non identifiée dans Empire · saisie manuelle' : '';
+            }
+        }
+
+        async function importEmpire() {
+            const token = ++generation;
+            sync.disabled = true;
+            start.disabled = true;
+            note.textContent = 'Lecture de la vue Empire…';
+            try {
+                const data = await readPlanEmpire();
+                if (token !== generation || !active() || !runner.classList.contains('open')) return;
+                planets = data;
+                snapshotTime = Date.now();
+                const params = new URL(config.constructionLoadingUrl).searchParams;
+                const id = params.get('cp');
+                const chosen = id && planets.find(p => p.id === id);
+                source.replaceChildren(new Option('Choisir la planète mère…', ''));
+                for (const p of planets) source.add(new Option(p.name + ' [' + p.coords + ']', p.coords));
+                source.value = chosen?.coords || '';
+                source.disabled = Boolean(id);
+                find('.plan-source-row').hidden = false;
+                for (const f of fields) {
+                    f.planet = planets.find(p => p.coords === f.coords &&
+                        new URL(f.url).searchParams.get('type') !== '3');
+                    const p = f.planet;
+                    f.toggle.checked = Boolean(p);
+                    f.local.forEach((input, i) => { input.value = planMillions(p?.stock[i]); });
+                    f.race.value = p?.race ?? '';
+                    f.monument.value = p?.levels[12108] ?? '';
+                    f.minerals.value = p?.levels[12111] ?? '';
+                }
+                for (const g of goals) updateBuilding(g);
+                loadMother();
+                note.textContent = id && !chosen
+                    ? 'La planète de la Page de chargement est absente de la vue Empire. Vérifie son lien.'
+                    : planets.length + ' planète(s) lue(s) à ' + new Date().toLocaleTimeString('fr-FR') +
+                        ' · Données valables 15 min. Vérifie la mère et les champs manquants.';
+            } catch (error) {
+                if (token === generation) note.textContent = 'Empire : ' + error.message + ' Aucune donnée mise à jour.';
+            } finally {
+                if (token === generation) {
+                    sync.disabled = false;
+                    if (active()) calculate();
+                }
+            }
+        }
+
+        function readDestination(f) {
+            const level = (value, label) => {
+                const n = planNatural(value.trim());
+                if (n == null || n > 150) throw new Error(f.name + ' · ' + label + ' : niveau requis entre 0 et 150.');
+                return n;
+            };
+            const race = Number(f.race.value) || null;
+            const local = f.local.map(input => parseBuildingBudget(input.value || (f.planet ? '' : '0')));
+            if (!validStock(local)) throw new Error(f.name + ' : renseigne les stocks locaux dans « Stock local et bonus ».');
+            const selected = goals.map(goal => {
+                const key = goal.building.value;
+                const inputs = f.levels.get(goal);
+                const otherRace = race && planRace(key) && race !== planRace(key);
+                inputs.box.hidden = Boolean(otherRace);
+                inputs.target.placeholder = goal.target.value || '+5';
+                if (otherRace) return { building: key, current: 0, target: 0 };
+                const current = level(inputs.current.value, nameOf(key));
+                const raw = inputs.target.value || goal.target.value;
+                const target = raw ? Math.max(current, level(raw, 'objectif')) : Math.min(150, current + BUILDING_BATCH_SIZE);
+                const text = inputs.rate.value.trim().replace(',', '.');
+                if (text && (!/^\d{1,2}(?:\.\d{1,2})?$/.test(text) || Number(text) > 50)) {
+                    throw new Error(f.name + ' : réduction totale attendue entre 0 et 50 %.');
+                }
+                return { building: key, current, target, rate: text ? Math.round(Number(text) * 100) : null };
+            });
+            return { selectedLinkIndex: f.selectedLinkIndex, stock: local, goals: selected, race,
+                monument: level(f.monument.value || '0', 'Monument rocheux'),
+                minerals: level(f.minerals.value || '0', 'Centre minéraux') };
+        }
+
+        function line(parent, title, detail) {
+            const block = document.createElement('div');
+            block.className = 'plan-line';
+            const heading = document.createElement('strong');
+            heading.textContent = title;
+            block.append(heading, detail);
+            parent.appendChild(block);
+        }
+
+        function taskTitle(task) {
+            if (task.status === 'race') return nameOf(task.building) + ' · ' + statuses.race;
+            const rate = task.levels[0]?.rate;
+            return nameOf(task.building) + ' · ' + task.current + ' → ' + task.end +
+                (rate ? ' · −' + (rate / 100).toLocaleString('fr-FR') + ' %' : '') + ' · ' + statuses[task.status];
+        }
+
+        function renderRow(f, row, unit) {
+            const details = [];
+            f.item.dataset.state = row.tasks.some(t => ['short', 'fleet', 'overflow'].includes(t.status)) ? 'short' : 'ready';
+            for (const task of row.tasks) {
+                const title = taskTitle(task);
+                const missing = task.missing ? 'Manque : ' + format(task.missing) :
+                    task.missingShips ? 'Manque : ' + number.format(task.missingShips) + ' ' + unit : '';
+                line(f.status, title, missing || (task.levels.length ? format(task.next) : ''));
+                if (!task.levels.length) continue;
+                details.push(title);
+                task.levels.forEach(({ level, cost, rate }, index) => {
+                    if (index % BUILDING_BATCH_SIZE === 0) details.push('Lot ' + (1 + index / BUILDING_BATCH_SIZE));
+                    details.push('Niv. ' + level + (rate ? ' (−' + rate / 100 + ' %)' : '') + ' : ' + format(cost));
+                });
+                details.push('Objectif : ' + format(task.total));
+            }
+            if (row.count) line(f.status, 'Envoi · ' + number.format(row.count) + ' ' + unit, format(row.shipment));
+            f.details.hidden = !details.length;
+            f.breakdown.textContent = details.join('\n');
+        }
+
+        function calculate() {
+            summary.replaceChildren();
+            start.disabled = true;
+            showError('');
+            const chosen = fields.filter(f => f.toggle.checked && !f.toggle.disabled);
+            all.textContent = fields.some(f => !f.toggle.checked && !f.toggle.disabled) ? 'Tout cocher' : 'Tout décocher';
+            for (const f of fields) {
+                f.item.dataset.state = '';
+                f.contents.hidden = !f.toggle.checked;
+                f.status.replaceChildren();
+                f.details.hidden = true;
+                f.monument.disabled = f.minerals.disabled = f.race.value !== '2';
+                for (const [g, inputs] of f.levels) {
+                    const race = planRace(g.building.value);
+                    inputs.box.hidden = Boolean(race && f.race.value && race !== Number(f.race.value));
+                    inputs.target.placeholder = g.target.value || '+5';
+                }
+            }
+            if (!chosen.length || sync.disabled) return null;
+            try {
+                const inputs = chosen.map(readDestination);
+                const amounts = stock.map(input => parseBuildingBudget(input.value));
+                const reserve = reserves.map(input => parseBuildingBudget(input.value || '0'));
+                if (!validStock(reserve)) throw new Error('Réserve invalide. Utilise des millions, avec 6 décimales maximum.');
+                const budget = validStock(amounts) ? deficit(amounts, reserve) : null;
+                const kind = vehicle.value;
+                const unit = kind === 'large' ? 'GT' : 'PT';
+                const limit = limits[kind].value.trim();
+                if (limit && planNatural(limit) == null) throw new Error('Nombre de ' + unit + ' invalide.');
+                const shipLimit = limit ? BigInt(limit) : null;
+                const plan = planConstructionTour(null, inputs, budget, config, kind,
+                    { priority: priority.value, shipLimit });
+                plan.rows.forEach((row, i) => renderRow(chosen[i], row, unit));
+                line(summary, 'Objectifs complets · coût total', format(plan.total));
+                line(summary, 'Prochains lots · avant stocks locaux', format(plan.requested));
+                line(summary, 'Besoin après stocks locaux', format(plan.required));
+
+                if (!budget) {
+                    line(summary, 'Simulation', 'Renseigne les trois stocks de départ en millions, y compris les zéros.');
+                    return null;
+                }
+                if (planets.length && !mother()) throw new Error('Sélectionne la planète mère.');
+                if (planets.length && shipLimit == null) throw new Error('Complète la flotte disponible (' + unit + ').');
+                if (snapshotTime && Date.now() - snapshotTime >= PLAN_FRESH_MS) throw new Error('Actualise Empire avant l’envoi.');
+                line(summary, plan.orders.length + ' transport(s) · ' + number.format(plan.ships) +
+                    (shipLimit == null ? '' : ' / ' + number.format(shipLimit)) + ' ' + unit, format(plan.allocated));
+                line(summary, 'Budget restant après réserve, hors carburant', format(plan.remaining));
+                start.disabled = !plan.orders.length;
+                return plan;
+            } catch (error) {
+                showError(error.message);
+                return null;
+            }
+        }
+
+        function reviewOrConfirm() {
+            const latest = getStoredConfig(7);
+            if (latest.constructionLoadingUrl !== config.constructionLoadingUrl ||
+                latest.smallTransporterCapacity !== config.smallTransporterCapacity ||
+                latest.largeTransporterCapacity !== config.largeTransporterCapacity ||
+                JSON.stringify(latest.namedLinks) !== JSON.stringify(config.namedLinks)) {
+                showError('La configuration a changé. Ferme puis relance Constructions.');
+                return null;
+            }
+            if (reviewedOrders) {
+                if (snapshotTime && Date.now() - snapshotTime >= PLAN_FRESH_MS) {
+                    edit();
+                    return null;
+                }
+                start.disabled = true;
+                return reviewedOrders;
+            }
+            const plan = calculate();
+            if (!plan?.orders.length) return null;
+            const p = mother();
+            const origin = window.location.origin;
+            if (new URL(config.constructionLoadingUrl).origin !== origin ||
+                plan.orders.some(o => new URL(o.destinationUrl).origin !== origin)) {
+                showError('Vérifie les liens : tous doivent appartenir à cet univers.');
+                return null;
+            }
+            for (const order of plan.orders) {
+                const params = new URL(order.destinationUrl).searchParams;
+                if (params.has('mission') && params.get('mission') !== '3') {
+                    showError('Choisis la mission Transporter (mission=3) pour ' + config.namedLinks[order.selectedLinkIndex].name + '.');
+                    return null;
+                }
+                if (p && (!planUrlCoordinates(order.destinationUrl) || params.get('type') === '3' ||
+                    (params.has('cp') && p.id && params.get('cp') !== p.id))) {
+                    showError('Vérifie le départ et les coordonnées du lien : ' + config.namedLinks[order.selectedLinkIndex].name);
+                    return null;
+                }
+            }
+            reviewedOrders = plan.orders.map(o => ({ ...o, sourceCoords: p?.coords || '' }));
+            review.replaceChildren();
+            const heading = document.createElement('h3');
+            heading.textContent = 'Départ · ' + (p ? p.name + ' [' + p.coords + ']' : 'Page de chargement');
+            review.appendChild(heading);
+            for (const order of plan.orders) {
+                const row = plan.rows.find(r => r.selectedLinkIndex === order.selectedLinkIndex);
+                line(review, row.name + ' · ' + number.format(row.count) + (vehicle.value === 'large' ? ' GT' : ' PT'),
+                    format(row.shipment));
+            }
+            for (const row of plan.rows) line(review, row.name, row.tasks.map(taskTitle).join(' / '));
+            editor.hidden = true;
+            review.hidden = back.hidden = false;
+            start.textContent = 'Confirmer ' + plan.orders.length + ' transport' + (plan.orders.length > 1 ? 's' : '');
+            runner.scrollTop = 0;
+            return null;
+        }
+
+        modes.forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode === 'planner')));
+        editor.addEventListener('input', calculate);
+        source.addEventListener('input', loadMother);
+        sync.addEventListener('click', importEmpire);
+        add.addEventListener('click', () => {
+            addGoal(Object.keys(BUILDING_COSTS).find(key => !goals.some(g => g.building.value === key)));
+            calculate();
+        });
+        all.addEventListener('click', () => {
+            const check = fields.some(f => !f.toggle.checked && !f.toggle.disabled);
+            fields.forEach(f => { f.toggle.checked = check && !f.toggle.disabled; });
+            calculate();
+        });
+        back.addEventListener('click', edit);
+        return { active, reset, reviewOrConfirm };
+    }
+
+    function parseBuildingBudget(text) {
+        const match = /^(\d{1,24})(?:[.,](\d{1,6}))?$/.exec(String(text).trim());
+        if (!match) return null;
+        return BigInt(match[1]) * 1000000n + BigInt((match[2] || '').padEnd(6, '0'));
+    }
+
+    function planDiscount(building, local, previousLevel) {
+        if (local.rate != null) return local.rate;
+        if (local.race !== 2) return 0;
+        if (planRace(building) === 2) {
+            const level = building === 'lf12108' ? previousLevel : local.monument ?? 0;
+            return Math.min(5000, level * 100);
+        }
+        if (['metal', 'crystal', 'deuterium'].includes(building)) {
+            return Math.min(5000, (local.minerals ?? 0) * 50);
+        }
+        return 0;
+    }
+
+    function buildingUpgradeCost(building, current, target, local = {}) {
+        if (!Object.hasOwn(BUILDING_COSTS, building)) throw new Error('Bâtiment inconnu.');
+        if (!Number.isInteger(current) || !Number.isInteger(target) || current < 0 ||
+            target < current || target > 150) {
+            throw new Error('Niveaux entiers entre 0 et 150, objectif supérieur ou égal au niveau actuel.');
+        }
+        const [, metal, crystal, deuterium, growth] = BUILDING_COSTS[building];
+        const base = [metal, crystal, deuterium].map(BigInt);
+        const total = [0n, 0n, 0n];
+        const next = [0n, 0n, 0n];
+        const end = Math.min(current + BUILDING_BATCH_SIZE, target);
+        const levels = [];
+        let numerator = BigInt(growth) ** BigInt(current);
+        let denominator = 100n ** BigInt(current);
+        for (let level = current + 1; level <= target; level++) {
+            const rate = planDiscount(building, local, level - 1);
+            if (!Number.isInteger(rate) || rate < 0 || rate > 10000) throw new Error('Réduction invalide.');
+            const multiplier = BigInt(planRace(building) ? level : 1) * BigInt(10000 - rate);
+            const cost = base.map(n => n * numerator * multiplier / (denominator * 10000n));
+            cost.forEach((amount, i) => {
+                total[i] += amount;
+                if (level <= end) next[i] += amount;
+            });
+            levels.push({ level, cost, rate });
+            numerator *= BigInt(growth);
+            denominator *= 100n;
+        }
+        return { building, current, target, end, total, next, levels };
+    }
+
+    function emptyStock() { return [0n, 0n, 0n]; }
+    function sumStock(amounts) { return amounts.reduce((sum, n) => sum + n, 0n); }
+    function addStock(a, b) { return a.map((n, i) => n + b[i]); }
+    function deficit(a, b) { return a.map((n, i) => n > b[i] ? n - b[i] : 0n); }
+    function validStock(a) { return Array.isArray(a) && a.length === 3 && a.every(n => typeof n === 'bigint' && n >= 0n); }
+
+    function planConstructionTour(building, destinations, budget, config, transporterType, options = {}) {
+        if (!destinations.length || destinations.length > MAX_CONSTRUCTION_ORDERS) {
+            throw new Error('Choisissez entre 1 et 13 destinations.');
+        }
+        if (budget && !validStock(budget)) throw new Error('Budget invalide.');
+        const capacity = BigInt(transporterType === 'large'
+            ? config.largeTransporterCapacity : config.smallTransporterCapacity);
+        const shipsFor = amounts => (sumStock(amounts) + capacity - 1n) / capacity;
+        let remaining = budget ? [...budget] : null;
+        let ships = 0n;
+        const seen = new Set();
+        const rows = destinations.map(d => {
+            const destination = config.namedLinks[d.selectedLinkIndex];
+            const identity = destination && (planUrlCoordinates(destination.url) || destination.url);
+            if (!Number.isInteger(d.selectedLinkIndex) || !destination || seen.has(identity)) {
+                throw new Error('Destination absente ou en double. Vérifiez les liens sélectionnés.');
+            }
+            seen.add(identity);
+            const stock = d.stock ?? emptyStock();
+            if (!validStock(stock)) throw new Error('Stock local invalide : ' + destination.name);
+            const goals = d.goals || [{ building, current: d.current, target: d.target }];
+            if (!goals.length || new Set(goals.map(g => g.building)).size !== goals.length) {
+                throw new Error('Chaque bâtiment ne peut être choisi qu’une fois.');
+            }
+            const tasks = goals.map(g => {
+                const race = planRace(g.building);
+                if (race && d.race != null && race !== d.race) {
+                    return { ...g, levels: [], total: emptyStock(), next: emptyStock(), status: 'race' };
+                }
+                return buildingUpgradeCost(g.building, g.current, g.target, { ...d, rate: g.rate });
+            });
+            const total = tasks.reduce((v, t) => addStock(v, t.total), emptyStock());
+            const next = tasks.reduce((v, t) => addStock(v, t.next), emptyStock());
+            return { ...tasks[0], tasks, total, next, selectedLinkIndex: d.selectedLinkIndex,
+                name: destination.name, url: destination.url, stock: [...stock], need: deficit(next, stock),
+                shipment: emptyStock(), count: 0n };
+        });
+
+        // Faire d’abord le premier objectif sur toutes les planètes, puis le suivant.
+        const ordered = [...rows];
+        if (options.priority === 'cheap') ordered.sort((a, b) => Number(sumStock(a.need) - sumStock(b.need)));
+        if (options.priority === 'low') ordered.sort((a, b) =>
+            Math.min(...a.tasks.map(t => t.current)) - Math.min(...b.tasks.map(t => t.current)));
+        for (let i = 0; i < Math.max(...rows.map(row => row.tasks.length)); i++) {
+            for (const row of ordered) {
+                const task = row.tasks[i];
+                if (!task || task.status) continue;
+                if (!task.levels.length) { task.status = 'done'; continue; }
+                const load = deficit(task.next, row.stock);
+                const combined = addStock(row.shipment, load);
+                const count = shipsFor(combined);
+                const extraShips = count - row.count;
+                if (!sumStock(load)) task.status = 'local';
+                else if (sumStock(combined) > BigInt(Number.MAX_SAFE_INTEGER)) task.status = 'overflow';
+                else if (!remaining) task.status = 'preview';
+                else if (sumStock(deficit(load, remaining))) {
+                    task.status = 'short';
+                    task.missing = deficit(load, remaining);
+                } else if (options.shipLimit != null && ships + extraShips > options.shipLimit) {
+                    task.status = 'fleet';
+                    task.missingShips = ships + extraShips - options.shipLimit;
+                } else task.status = 'ready';
+                task.load = load;
+                if (!['local', 'ready', 'preview'].includes(task.status)) continue;
+                row.stock = deficit(row.stock, task.next);
+                if (task.status !== 'ready') continue;
+                remaining = deficit(remaining, load);
+                row.shipment = combined;
+                row.count = count;
+                ships += extraShips;
+            }
+        }
+        const orders = [];
+        for (const row of ordered) {
+            row.status = row.tasks[0].status;
+            if (!row.count) continue;
+            orders.push({
+                selectedLinkIndex: row.selectedLinkIndex, transporterType, destinationUrl: row.url,
+                r1: Number(row.shipment[0]), r2: Number(row.shipment[1]), r3: Number(row.shipment[2]),
+            });
+        }
+        const aggregate = key => rows.reduce((v, r) => addStock(v, r[key]), emptyStock());
+        return { rows, orders, total: aggregate('total'), requested: aggregate('next'), required: aggregate('need'),
+            remaining, allocated: aggregate('shipment'), ships };
     }
 
     function parseConstructionMillions(value) {

@@ -12,6 +12,8 @@ const code = source.replace('void boot().catch(showStartupError);', `
     globalThis.api = {
         executeStep, stopAutomation, failRun, startActionSequence, finishCurrentLink,
         resumeConstructionAutomation, resumeLifeformAutomation, resumeRepatriationAutomation,
+        buildingUpgradeCost, planConstructionTour, parseBuildingBudget, startConstructionAutomation,
+        parseEmpirePlanets, readPlanEmpire, captureLifeformLevels, planMillions, planUrlCoordinates,
         resumeExpeditionV2Automation, hasExpeditionV2StopText, readLifeformSlots,
         readExpeditionTemplates, resolveExpeditionTemplate, isExpeditionTemplateSelected,
         cacheExpeditionTemplates, expeditionKey, expeditionSnapshot, waitForPageExit,
@@ -75,10 +77,13 @@ function harness(profileId, phase, extra = {}) {
             disconnect() { this.target = null; }
         },
         NodeFilter: { SHOW_TEXT: 4 },
+        AbortController,
+        fetch: (...args) => h.fetch(...args),
         unsafeWindow: {},
         URL, Date: class extends Date { static now() { return h.now; } },
         window: {
             location: new URL(url), setTimeout: fn => fn(),
+            clearTimeout() {},
             getComputedStyle: el => ({ display: 'block', visibility: 'visible', opacity: '1', ...el.style }),
         },
         document: { body: node(), querySelector: selector => h.query?.(selector) ?? null },
@@ -182,6 +187,184 @@ test('Forme de vie ignores placeholders and resets the stalled counter after pro
     await h.api.resumeLifeformAutomation('test');
     assert.equal(h.run.status, 'completed');
     assert.equal(h.clicks.length, 10);
+});
+
+test('Construction prices each new level separately, never the current level', () => {
+    const { buildingUpgradeCost: price } = harness(7).api;
+    assert.deepEqual([...price('metal', 0, 5).total], [790n, 195n, 0n]);
+    assert.deepEqual([...price('metal', 16, 17).total], [39410n, 9852n, 0n]);
+    const mine = price('metal', 70, 75);
+    assert.deepEqual(Array.from(mine.levels, row => row.level), [71, 72, 73, 74, 75]);
+    assert.deepEqual([...mine.total], [1677651914996936n, 419412978749232n, 0n]);
+    assert.deepEqual([...price('fusion', 0, 2).total], [2520n, 1008n, 504n]);
+    assert.deepEqual([...price('crystal', 1, 2).total], [76n, 38n, 0n]);
+    assert.deepEqual([...price('nanite', 2, 2).total], [0n, 0n, 0n]);
+    assert.throws(() => price('metal', 45, 44));
+    assert.throws(() => price('metal', 1, 1.5));
+    assert.throws(() => price('metal', 0, 151));
+    assert.throws(() => price('unknown', 0, 1));
+});
+
+test('Construction budget in millions keeps units exact and rejects invalid inputs', () => {
+    const { parseBuildingBudget: parse } = harness(7).api;
+    assert.equal(parse('0'), 0n);
+    assert.equal(parse('3,3'), 3300000n);
+    assert.equal(parse('0.000001'), 1n);
+    for (const input of ['1.0000001', '-2', '', '1e3', 'NaN']) assert.equal(parse(input), null);
+});
+
+test('Construction funds one complete batch per destination in order without double-spending', () => {
+    const { planConstructionTour: plan } = harness(7).api;
+    const config = { largeTransporterCapacity: 1000, smallTransporterCapacity: 100,
+        namedLinks: ['A', 'B', 'C', 'D'].map(name => ({ name, url: url + '?p=' + name })) };
+    const targets = [8, 5, 1, 0].map((target, selectedLinkIndex) => ({ selectedLinkIndex, current: 0, target }));
+    const funds = [850n, 210n, 0n];
+    const result = plan('metal', targets, funds, config, 'large');
+    assert.deepEqual(Array.from(result.rows, r => r.status), ['ready', 'short', 'ready', 'done']);
+    assert.equal(result.rows[0].end, 5);
+    assert.ok(result.total[0] > result.requested[0]);
+    assert.deepEqual([...result.requested], [1640n, 405n, 0n]);
+    assert.deepEqual([...result.allocated], funds);
+    assert.deepEqual([...result.remaining], [0n, 0n, 0n]);
+    assert.deepEqual(Array.from(result.orders, r => [r.selectedLinkIndex, r.r1, r.r2]), [[0, 790, 195], [2, 60, 15]]);
+    assert.equal(result.ships, 2n);
+    assert.equal(plan('metal', targets, funds, config, 'small').ships, 11n);
+    assert.equal(plan('metal', targets, null, config, 'small').orders.length, 0);
+    assert.throws(() => plan('metal', [targets[0], targets[0]], funds, config, 'small'));
+    const huge = [{ selectedLinkIndex: 0, current: 80, target: 85 }];
+    assert.equal(plan('crystal', huge, funds, config, 'large').rows[0].status, 'overflow');
+});
+
+test('planned transport retains the correct destination and stops if the game changes the load', async () => {
+    const h = harness(7);
+    const config = h.api.getStoredConfig(7);
+    const { orders } = h.api.planConstructionTour('metal',
+        [{ selectedLinkIndex: 0, current: 0, target: 8 }], [790n, 195n, 0n], config, 'large');
+    await h.api.startConstructionAutomation({ planned: true, orders });
+    assert.equal(h.run.constructionSourceUrl, url);
+    assert.equal(h.run.constructionOrders[0].destinationUrl, url);
+    assert.equal(h.run.constructionOrders[0].r1, 790);
+    assert.equal(h.run.constructionOrders[0].transporterCount, 1);
+    h.run.phase = 'construction-send';
+    h.query = selector => selector === '#metal' ? { value: '789' } : null;
+    await h.api.resumeConstructionAutomation(h.run.runId);
+    assert.equal(h.run.status, 'error');
+    assert.match(h.run.message, /quantité modifiée/);
+    assert.deepEqual(h.clicks, []);
+});
+
+test('Empire parses exact stocks, identifiers and ship counts; ignores moons and never executes scripts', () => {
+    const { parseEmpirePlanets: parse, planMillions, planUrlCoordinates } = harness(7).api;
+    const planet = { type: 1, id: 18, coordinates: '[6:109:15]', 1: '70', 202: 0, 203: '10',
+        metal: 12345000, crystal: 10, deuterium: 0, lifeformId: 2, lifeformBuildings: { 12108: 8 } };
+    const page = planets => 'throw Error(); createImperiumHtml("#mainWrapper", "#loading", ' +
+        JSON.stringify({ planets }) + ', 0 );';
+    const results = parse(page([planet, { ...planet, type: 3 }]));
+    assert.equal(results.length, 1);
+    const [p] = results;
+    assert.equal(p.coords, planUrlCoordinates(url + '?position=15&galaxy=6&system=109'));
+    assert.deepEqual(Array.from(p.stock, planMillions), ['12.345', '0.00001', '0']);
+    assert.equal(p.levels[1], 70);
+    assert.equal(p.levels[12108], 8);
+    assert.equal(p.small, 0);
+    assert.equal(p.large, 10);
+    assert.throws(() => parse(page([planet, planet])), /ambigu/);
+    assert.throws(() => parse('<html></html>'), /indisponible/);
+    assert.equal(parse(page([{ ...planet, crystal: '1.3M' }]))[0].stock[1], null);
+});
+
+test('Empire supplements missing levels only for a recent observation from the same account and planet', async () => {
+    const h = harness(7);
+    const meta = { 'planet-type': 'planet', 'player-id': '123', 'planet-coordinates': '6:109:15' };
+    h.query = selector => ({ content: meta[selector.match(/ogame-([^"]+)/)[1]] });
+    h.document.querySelectorAll = () => [{ dataset: { technology: '12108' },
+        querySelector: () => ({ dataset: { value: '14' } }) }];
+    h.window.setTimeout = () => 1;
+    h.api.captureLifeformLevels();
+    h.fetch = async (link, options) => {
+        assert.equal(new URL(link).origin, h.window.location.origin);
+        assert.equal(options.mode, 'same-origin');
+        return { ok: true, text: async () =>
+            'createImperiumHtml("#mainWrapper", "#loading", {"planets":[{"type":1,"coordinates":"[6:109:15]"}]},0)' };
+    };
+    const read = async () => (await h.api.readPlanEmpire())[0];
+    assert.equal((await read()).levels[12108], 14);
+    meta['player-id'] = '999';
+    assert.equal((await read()).levels[12108], undefined);
+    meta['player-id'] = '123';
+    h.now += 16 * 60 * 1000;
+    assert.equal((await read()).levels[12108], undefined);
+});
+
+test('Lifeforms use a level multiplier and apply discounts only to eligible local buildings', () => {
+    const price = harness(7).api.buildingUpgradeCost;
+    const rock = { race: 2, monument: 10, minerals: 20 };
+    assert.deepEqual([...price('lf11101', 0, 2, rock).total], [23n, 6n, 0n]);
+    assert.deepEqual([...price('lf12101', 0, 1, rock).total], [8n, 2n, 0n]);
+    assert.deepEqual([...price('metal', 0, 1, rock).total], [54n, 13n, 0n]);
+    assert.deepEqual([...price('metalStorage', 0, 1, rock).total], [1000n, 0n, 0n]);
+    assert.equal(price('lf12108', 10, 12, rock).levels[1].rate, 1100);
+    assert.equal(price('lf12108', 50, 52, rock).levels[1].rate, 5000);
+    assert.equal(price('lf12101', 0, 1, { ...rock, rate: 450 }).levels[0].rate, 450);
+});
+
+test('a multi-goal tour shares stocks and cargo capacity without counting either twice', () => {
+    const h = harness(7);
+    const config = h.api.getStoredConfig(7);
+    const destinations = [{ selectedLinkIndex: 0, stock: [10n, 15n, 0n], goals: [
+        { building: 'metal', current: 0, target: 1 },
+        { building: 'crystal', current: 0, target: 1 },
+        { building: 'lf11101', current: 0, target: 5 },
+    ], race: 2 }];
+    const plan = h.api.planConstructionTour(null, destinations, [98n, 24n, 0n], config, 'large', { shipLimit: 1n });
+    assert.equal(plan.orders.length, 1);
+    assert.equal(plan.ships, 1n);
+    assert.deepEqual([...plan.allocated], [98n, 24n, 0n]);
+    assert.deepEqual(Array.from(plan.rows[0].tasks, t => t.status), ['ready', 'ready', 'race']);
+    const blocked = h.api.planConstructionTour(null, destinations, [98n, 24n, 0n], config, 'large', { shipLimit: 0n });
+    assert.equal(blocked.rows[0].tasks[0].status, 'fleet');
+    assert.equal(blocked.orders.length, 0);
+    assert.deepEqual([...blocked.remaining], [98n, 24n, 0n]);
+});
+
+test('the first priority wins scarce ships, local-only batches do not use a slot', () => {
+    const { planConstructionTour } = harness(7).api;
+    const config = { largeTransporterCapacity: 9000,
+        namedLinks: [1, 2, 3].map(n => ({ url: url + '?n=' + n })) };
+    const planets = [4, 1, 0].map((current, selectedLinkIndex) => ({
+        selectedLinkIndex, current, target: current + 1, stock: current ? [0n, 0n, 0n] : [60n, 15n, 0n],
+    }));
+    for (const priority of ['order', 'low', 'cheap']) {
+        const result = planConstructionTour('metal', planets, [500n, 500n, 0n], config, 'large',
+            { priority, shipLimit: 1n });
+        assert.equal(result.orders.length, 1);
+        assert.equal(result.orders[0].selectedLinkIndex, priority === 'order' ? 0 : 1);
+        assert.equal(result.rows[2].status, 'local');
+    }
+});
+
+test('planned shipments stop if the selected planet is not the chosen mother', async () => {
+    const h = harness(7, 'construction-fill-transporters', {
+        constructionOrders: [{ selectedLinkIndex: 0, sourceCoords: '6:109:15', destinationUrl: url }],
+        constructionSourceUrl: url,
+    });
+    h.query = () => ({ content: '6:109:14' });
+    await h.api.resumeConstructionAutomation('test');
+    assert.equal(h.run.status, 'error');
+    assert.match(h.run.message, /planète mère/);
+    assert.deepEqual(h.clicks, []);
+});
+
+test('planned shipments stop on an unexpected destination before sending', async () => {
+    const h = harness(7, 'construction-send', { constructionSourceUrl: url });
+    const link = url + '?galaxy=6&system=109&position=14';
+    h.storage.get('secretConstructionConfig').namedLinks[0].url = link;
+    h.run.constructionOrders = [{ selectedLinkIndex: 0, destinationUrl: link }];
+    h.query = selector => ({ value: { '#galaxy': '6', '#system': '109', '#position': '12' }[selector] });
+    await h.api.resumeConstructionAutomation('test');
+    assert.equal(h.run.status, 'error');
+    assert.match(h.run.message, /coordonnées de destination/);
+    assert.deepEqual(h.clicks, []);
 });
 
 test('Constructions only marks completion after a new success message', async () => {
