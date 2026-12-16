@@ -14,6 +14,8 @@ const code = source.replace('void boot().catch(showStartupError);', `
         resumeConstructionAutomation, resumeLifeformAutomation, resumeRepatriationAutomation,
         buildingUpgradeCost, planConstructionTour, parseBuildingBudget, startConstructionAutomation,
         parseEmpirePlanets, readPlanEmpire, captureLifeformLevels, planMillions, planUrlCoordinates,
+        optimizeHiding, hideLevelPrices, applyHideDiscounts, loadHideSnapshot, hideConflict,
+        fcNumber, fcValidate, fcIdentity, fcFleetPage, fcCheckFlight, fcMission, fcWait, fcTrip,
         resumeExpeditionV2Automation, hasExpeditionV2StopText, readLifeformSlots,
         readExpeditionTemplates, resolveExpeditionTemplate, isExpeditionTemplateSelected,
         cacheExpeditionTemplates, expeditionKey, expeditionSnapshot, waitForPageExit,
@@ -187,6 +189,122 @@ test('Forme de vie ignores placeholders and resets the stalled counter after pro
     await h.api.resumeLifeformAutomation('test');
     assert.equal(h.run.status, 'completed');
     assert.equal(h.clicks.length, 10);
+});
+
+function fleetCenterFixture() {
+    const h = harness(13);
+    const plan = {
+        coords: { galaxy: 6, system: 115, position: 5 }, ships: { transporterSmall: 1135 },
+        type: 1, mission: 1, speed: 10, cargo: { metal: 50, crystal: 0, deuterium: 0 },
+    };
+    const fields = { ...plan.coords, ...plan.cargo, type: plan.type };
+    const send = { ...node(), isConnected: true, ownerDocument: { defaultView: h.window },
+        getClientRects: () => [{}], matches: () => false, classList: { contains: () => true } };
+    const doc = {
+        location: new URL(url + '?component=fleetdispatch'),
+        querySelector(selector) {
+            if (selector === '#sendFleet') return send;
+            if (selector.startsWith('#fleet1 input') && selector.includes('transporterSmall')) return { value: '1.135' };
+            if (selector.startsWith('#fleet2 #')) return { value: String(fields[selector.slice(9)]) };
+            if (selector.startsWith('#missions')) return { dataset: { mission: '1' } };
+            return null;
+        },
+        querySelectorAll() { return [{ value: '1' }]; },
+    };
+    const dispatcher = { mission: 1, realSpeedPercent: 10 };
+    return { h, doc, fields, plan, dispatcher, send };
+}
+
+test('Fleet Center only validates matching native fleet, destination, cargo, speed and mission', () => {
+    const { h, doc, fields, plan, dispatcher, send } = fleetCenterFixture();
+    const check = () => h.api.fcCheckFlight(doc, dispatcher, plan);
+    assert.equal(check(), send);
+    for (const key of ['galaxy', 'position', 'system', 'type', 'metal', 'crystal', 'deuterium']) {
+        fields[key]++;
+        assert.throws(check);
+        fields[key]--;
+    }
+    dispatcher.mission = 3;
+    assert.throws(check, /Mission/);
+    dispatcher.mission = 1;
+    dispatcher.realSpeedPercent = 8;
+    assert.throws(check, /Vitesse/);
+    dispatcher.realSpeedPercent = 10;
+    plan.ships.transporterSmall++;
+    assert.throws(check, /Quantité/);
+});
+
+test('Fleet Center blocks invalid forms and foreign frames before dispatch', () => {
+    const { h, doc, plan } = fleetCenterFixture();
+    assert.equal(h.api.fcFleetPage(doc), true);
+    doc.location = new URL('https://another.test/game?component=fleetdispatch');
+    assert.equal(h.api.fcFleetPage(doc), false);
+    assert.equal(h.api.fcNumber('1 135', 'PT'), 1135);
+    for (const raw of ['-2', '1.1', 'NaN', '9e9']) assert.throws(() => h.api.fcNumber(raw, 'PT'));
+    assert.equal(h.api.fcValidate(plan), plan);
+    for (const patch of [{ type: 2 }, { mission: 15 }, { ships: {} }, { coords: {} }, { speed: 11 }]) {
+        assert.throws(() => h.api.fcValidate({ ...plan, ...patch }));
+    }
+});
+
+test('Fleet Center waits for a frame only while the current panel is open', async () => {
+    const { h } = fleetCenterFixture();
+    await assert.rejects(h.api.fcWait(() => null, () => true, 'Cadre indisponible', 200), /Cadre indisponible/);
+    await assert.rejects(h.api.fcWait(() => true, () => false, 'timeout'), /interrompue/);
+});
+
+test('resource simulation weights deuterium more than metal and admits just one batch per category', () => {
+    const { optimizeHiding } = harness(7).api;
+    const techs = [111, 108].map(id => ({ id, level: 0, rate: 0 }));
+    const stock = [1000n, 400n, 600n];
+    const plan = optimizeHiding(techs, stock, 5);
+    assert.equal(plan.score, 2600n);
+    assert.equal(plan.choices.length, 1);
+    assert.equal(plan.choices[0].id, 108);
+    assert.deepEqual([...plan.remaining], [1000n, 0n, 0n]);
+    assert.equal(optimizeHiding(techs, stock, 5, [5n, 1n, 1n]).choices[0].id, 111);
+    assert.equal(optimizeHiding(techs, [0n, 0n, 1600n], 5).choices.length, 0);
+    assert.throws(() => optimizeHiding(techs, stock, 6));
+});
+
+test('resource simulation accounts for the next levels, local bonuses and blocked queues', () => {
+    const { optimizeHiding, hideLevelPrices, applyHideDiscounts } = harness(7).api;
+    const items = [31, 113].map(id => ({ id, rate: 0, level: 0 }));
+    const stock = [10000n, 50000n, 50000n];
+    const plan = optimizeHiding(items, stock, 5);
+    assert.equal(plan.choices.length, 1);
+    assert.equal(plan.choices[0].steps, 5);
+    assert.deepEqual([...plan.cost], [0n, 24800n, 12400n]);
+    assert.deepEqual([...hideLevelPrices({id: 124, level: 2, rate: 0}, 1)[0]], [12300n, 24500n, 12300n]);
+    const lf = [{ id: 12103, category: 'lifeBuildings', level: 20 },
+        { id: 12108, category: 'lifeBuildings', level: 10 },
+        { id: 11201, category: 'lifeScience', level: 0, rate: 0 }];
+    applyHideDiscounts(lf);
+    assert.equal(lf[0].rate, 1000);
+    assert.equal(lf[2].rate, 500);
+    assert.deepEqual([...hideLevelPrices(lf[2], 1)[0]], [4750n, 2375n, 475n]);
+});
+
+test('pruned search matches exhaustive enumeration on shared stocks for four queues', () => {
+    const { optimizeHiding, hideLevelPrices } = harness(7).api;
+    const groups = [[1, 2], [108, 113], [11101, 11102], [11201, 11202]];
+    const items = groups.flat().map(id => ({ id, level: id < 100 ? 9 : id === 11101 ? 15 : 0, rate: 0 }));
+    const candidates = groups.map(ids => [[0n, 0n, 0n], ...ids.flatMap(id => {
+        const [a,b] = hideLevelPrices(items.find(x => x.id === id), 2);
+        return [a, a.map((n, i) => n + b[i])];
+    })]);
+    for (let k = 1n; k <= 20n; k++) {
+        const stock = [k * 1800n, k * 1400n, k * 500n];
+        let best = 0n;
+        for (const a of candidates[0]) for (const b of candidates[1])
+        for (const c of candidates[2]) for (const d of candidates[3]) {
+            const cost = stock.map((_, i) => a[i] + b[i] + c[i] + d[i]);
+            if (cost.some((n,i) => n > stock[i])) continue;
+            const score = cost[0] + 2n * cost[1] + 3n * cost[2];
+            if (score > best) best = score;
+        }
+        assert.equal(optimizeHiding(items, stock, 2).score, best);
+    }
 });
 
 test('Construction prices each new level separately, never the current level', () => {

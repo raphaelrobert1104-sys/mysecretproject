@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.24.0
+// @version      6.26.0
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.24.0';
+    const SCRIPT_VERSION = '6.26.0';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -153,6 +153,101 @@
     const PLAN_FRESH_MS = 15 * 60 * 1000;
     const planRace = key => key.startsWith('lf') ? Number(key[3]) : 0;
     const planTech = key => PLAN_TECH[key] ?? Number(key.slice(2));
+    const HIDE_CATEGORIES = {
+        buildings: 'Bâtiments', science: 'Recherches',
+        lifeBuildings: 'Bâtiments FDV', lifeScience: 'Recherches FDV',
+    };
+    // Métal, cristal, deutérium, progression en centièmes. Noms lus dans le jeu.
+    const HIDE_RESEARCH = {
+        106: [200, 1000, 200, 200],
+        108: [0, 400, 600, 200],
+        109: [800, 200, 0, 200],
+        110: [200, 600, 0, 200],
+        111: [1000, 0, 0, 200],
+        113: [0, 800, 400, 200],
+        114: [0, 4000, 2000, 200],
+        115: [400, 0, 600, 200],
+        117: [2000, 4000, 600, 200],
+        118: [10000, 20000, 6000, 200],
+        120: [200, 100, 0, 200],
+        121: [1000, 300, 100, 200],
+        122: [2000, 4000, 1000, 200],
+        123: [240000, 400000, 160000, 200],
+        124: [4000, 8000, 4000, 175],
+        11201: [5000, 2500, 500, 130],
+        11202: [7000, 10000, 5000, 150],
+        11203: [15000, 10000, 5000, 130],
+        11204: [20000, 15000, 7500, 130],
+        11205: [25000, 20000, 10000, 140],
+        11206: [35000, 25000, 15000, 150],
+        11207: [70000, 40000, 20000, 130],
+        11208: [80000, 50000, 20000, 150],
+        11209: [320000, 240000, 100000, 150],
+        11210: [320000, 240000, 100000, 150],
+        11211: [120000, 30000, 25000, 150],
+        11212: [100000, 40000, 30000, 130],
+        11213: [200000, 100000, 100000, 130],
+        11214: [160000, 120000, 50000, 150],
+        11215: [160000, 120000, 50000, 150],
+        11216: [320000, 240000, 100000, 150],
+        11217: [300000, 180000, 120000, 150],
+        11218: [500000, 300000, 200000, 130],
+        12201: [10000, 6000, 1000, 150],
+        12202: [7500, 12500, 5000, 150],
+        12203: [15000, 10000, 5000, 150],
+        12204: [20000, 15000, 7500, 130],
+        12205: [25000, 20000, 10000, 150],
+        12206: [50000, 50000, 20000, 150],
+        12207: [70000, 40000, 20000, 150],
+        12208: [160000, 120000, 50000, 150],
+        12209: [75000, 55000, 25000, 150],
+        12210: [85000, 40000, 35000, 150],
+        12211: [120000, 30000, 25000, 150],
+        12212: [100000, 40000, 30000, 150],
+        12213: [200000, 100000, 100000, 120],
+        12214: [220000, 110000, 110000, 130],
+        12215: [240000, 120000, 120000, 130],
+        12216: [250000, 250000, 250000, 140],
+        12217: [500000, 300000, 200000, 150],
+        12218: [300000, 180000, 120000, 170],
+        13201: [10000, 6000, 1000, 150],
+        13202: [7500, 12500, 5000, 130],
+        13203: [15000, 10000, 5000, 150],
+        13204: [20000, 15000, 7500, 130],
+        13205: [160000, 120000, 50000, 150],
+        13206: [50000, 50000, 20000, 150],
+        13207: [70000, 40000, 20000, 130],
+        13208: [160000, 120000, 50000, 150],
+        13209: [160000, 120000, 50000, 150],
+        13210: [85000, 40000, 35000, 120],
+        13211: [120000, 30000, 25000, 130],
+        13212: [160000, 120000, 50000, 150],
+        13213: [200000, 100000, 100000, 150],
+        13214: [160000, 120000, 50000, 150],
+        13215: [320000, 240000, 100000, 150],
+        13216: [320000, 240000, 100000, 150],
+        13217: [500000, 300000, 200000, 150],
+        13218: [300000, 180000, 120000, 170],
+        14201: [10000, 6000, 1000, 150],
+        14202: [7500, 12500, 5000, 150],
+        14203: [15000, 10000, 5000, 150],
+        14204: [20000, 15000, 7500, 150],
+        14205: [25000, 20000, 10000, 150],
+        14206: [50000, 50000, 20000, 130],
+        14207: [70000, 40000, 20000, 150],
+        14208: [80000, 50000, 20000, 120],
+        14209: [320000, 240000, 100000, 150],
+        14210: [85000, 40000, 35000, 120],
+        14211: [120000, 30000, 25000, 150],
+        14212: [100000, 40000, 30000, 150],
+        14213: [200000, 100000, 100000, 150],
+        14214: [160000, 120000, 50000, 150],
+        14215: [240000, 120000, 120000, 150],
+        14216: [320000, 240000, 100000, 150],
+        14217: [500000, 300000, 200000, 150],
+        14218: [300000, 180000, 120000, 170],
+    };
+
     const POST_ACTION_DELAY_MIN_MS = 700;
     const POST_ACTION_DELAY_MAX_MS = 1700;
     const LIFEFORM_DELAY_MIN_MS = POST_ACTION_DELAY_MIN_MS;
@@ -268,6 +363,18 @@
     const ATTACK_TRANSPORTER_COUNT = 1135;
     const ATTACK_SEND_RETRY_MS = 5000;
     const ATTACK_SEND_CHECK_MS = 3000;
+    const FC_SHIPS = {
+        transporterSmall: 'Petit transporteur', transporterLarge: 'Grand transporteur',
+        explorer: 'Éclaireur', espionageProbe: 'Sonde d’espionnage',
+        fighterLight: 'Chasseur léger', fighterHeavy: 'Chasseur lourd',
+        cruiser: 'Croiseur', battleship: 'Vaisseau de bataille', interceptor: 'Traqueur',
+        bomber: 'Bombardier', destroyer: 'Destructeur', deathstar: 'Étoile de la mort',
+        reaper: 'Faucheur', recycler: 'Recycleur', colonyShip: 'Vaisseau de colonisation',
+    };
+    const FC_MISSIONS = { 1: 'Attaquer', 3: 'Transporter', 4: 'Stationner', 6: 'Espionner', 8: 'Recycler', 15: 'Expédition' };
+    const FC_RESOURCES = { metal: 'Métal', crystal: 'Cristal', deuterium: 'Deutérium' };
+    const FC_TYPES = { 1: 'Planète', 2: 'Débris', 3: 'Lune' };
+    const FC_TAB_KEY = 'secretFleetCenterV1';
 
     class ElementNotFoundError extends Error {
         constructor(selector, timeoutMs) {
@@ -468,6 +575,7 @@
         watchUiRemoval();
         await resumeAutomationForThisTab();
         await resumeQueuedActionSequence();
+        await ui.restoreFleetCenter();
     }
 
     // Attendre uniquement les composants de la page courante. Une fois monté,
@@ -2005,6 +2113,77 @@
                     .plan-settings > label:first-child { grid-column:1 / -1; }
                 }
 
+                .hide-launch {
+                    width:100%; padding:12px; border-radius:12px; background:linear-gradient(125deg,#134e4a,#164e63);
+                    color:#ccfbf1; border:1px solid #5eead480; font-weight:750;
+                }
+                .hide-cats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+                .hide-cats label { background:#203249; padding:10px; border-radius:9px; cursor:pointer; }
+                .hide-panel input[type=checkbox] { margin:0 5px 0 0; width:17px; height:17px; accent-color:#5eead4; vertical-align:middle; }
+                .hide-panel .plan-heading { flex-wrap:wrap; }
+                .hide-list { margin-bottom:14px; }
+                .hide-list .hide-row { display:grid; grid-template-columns:minmax(0,1fr) 62px 67px; gap:6px; align-items:end; }
+                .hide-list .hide-row label:first-child { overflow-wrap:anywhere; padding-bottom:7px; }
+                .hide-result { white-space:pre-line; }
+                .hide-result strong { font-size:13px; }
+                .hide-panel .hide-state { color:#fde68a; }
+
+                .fc-entry {
+                    display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:8px;
+                    color:#99f6e4; background:#11263a; border-radius:12px; font-size:12px;
+                }
+                .fc-entry strong { grid-column:1/-1; padding:1px 3px; }
+                .fc-entry button, .fc button {
+                    border:1px solid #41617a; border-radius:9px; background:#203954;
+                    padding:9px; font-size:12px; color:#f1f5f9; font-weight:700;
+                }
+                .fc-entry button:hover, .fc button:hover:not(:disabled) { background:#315678; }
+                .fc {
+                    position:absolute; top:60px; right:0; width:min(790px,calc(100vw - 22px));
+                    max-height:calc(100vh - 83px); max-height:calc(100dvh - 83px - env(safe-area-inset-top));
+                    overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+                    color:#e2e8f0; font:13px/1.4 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+                    background:radial-gradient(ellipse at top right,#154455,#0d1a2c 45%);
+                    border:1px solid #457285; border-radius:20px; box-shadow:0 18px 60px #02061799;
+                    padding:15px; text-align:left;
+                }
+                .fc[hidden], .fc [hidden] {display:none !important}
+                .fc h2 { color:#fff; margin:0; font-size:20px; }
+                .fc strong {color:#99f6e4;}
+                .fc button:disabled { opacity:.45; cursor:not-allowed; }
+                .fc button { min-height:36px; }
+                .fc small { color:#adbdcf; font-size:11px; }
+                .fc-row { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
+                .fc-row > :first-child { flex:1; min-width:0; }
+                .fc-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }
+                .fc-card { background:#0c1728c7; padding:12px; border-radius:14px; border:1px solid #2d4359; min-width:0; }
+                .fc label { font-size:12px; color:#c6d7e7; font-weight:600; margin:0; min-width:0; }
+                .fc input,.fc select { display:block; font:inherit; font-size:14px; padding:8px; margin:4px 0 0;
+                    width:100%; min-width:0; background:#12243a; color:#f8fafc; border:1px solid #385572; border-radius:8px; }
+                .fc fieldset { border:none; min-width:0; padding:0; margin:0; }
+                .fc .fc-ship { display:grid; grid-template-columns:minmax(0,1fr) auto 86px; align-items:center;
+                    gap:7px; margin-top:4px; }
+                .fc .fc-ship input { text-align:right; }
+                .fc .fc-ship small { color:#7dd3fc; }
+                .fc-three { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0; }
+                .fc summary { color:#99d7fb; cursor:pointer; padding-top:9px; }
+                .fc .fc-go { background:#0f766e; border-color:#2dd4bf; }
+                .fc .fc-send { background:#1d4ed8; border-color:#60a5fa; }
+                .fc .fc-footer { position:sticky; bottom:-15px; margin:8px -3px 0; padding:10px 4px 12px; background:#0d1a2c; }
+                .fc-status { white-space:pre-line; color:#99f6e4; overflow-wrap:anywhere; margin:0 0 8px; }
+                .fc-status[data-warn=true] { color:#fda4af; }
+                .fc-metrics { white-space:pre-line; overflow-wrap:anywhere; margin:8px 0; color:#bfdbfe; }
+                .fc iframe { border:0; width:1100px; height:820px; display:block; }
+                .fc-frame { overflow:auto; max-height:48vh; }
+                .fc-native:not([open]) + .fc-frame { height:0; overflow:hidden; visibility:hidden; }
+                @media(max-width:660px) {
+                    .fc { padding:10px; top:53px; max-height:calc(100dvh - 76px); }
+                    .fc .fc-grid { grid-template-columns:1fr; }
+                    .fc input, .fc select { font-size:16px; }
+                    .fc button { min-height:42px; }
+                    .fc .fc-footer { bottom:-10px; }
+                }
+
                 .construction-kicker {
                     display: block;
                     margin-bottom: 3px;
@@ -2339,6 +2518,11 @@
                                 <button type="button" class="quick quick-13" title="Lancer Attaques">Attaques</button>
                                 <button type="button" class="settings settings-13" title="Configurer Attaques" aria-label="Configurer Attaques">⚙</button>
                             </div>
+                            <div class="fc-entry">
+                                <strong>Fleet Center</strong>
+                                <button type="button" data-fc-mode="inline">Intégrée</button>
+                                <button type="button" data-fc-mode="standalone">Indépendante</button>
+                            </div>
                             <div class="control-group resources">
                                 <button type="button" class="quick quick-1" title="Lancer Ressources">Ressources</button>
                                 <button type="button" class="settings settings-1" title="Configurer Ressources" aria-label="Configurer Ressources">⚙</button>
@@ -2374,6 +2558,7 @@
                                 <button type="button" class="quick quick-15" title="Lancer Switch FDV">Switch FDV</button>
                                 <button type="button" class="settings settings-15" title="Configurer Switch FDV" aria-label="Configurer Switch FDV">⚙</button>
                             </div>
+                            <button type="button" class="hide-launch">Cacher mes ressources · Simuler</button>
                             <p class="sequence-hint">Cliquez sur les actions pour les numéroter, puis lancez-les dans cet ordre. EXP/ATK/RAP/GHOST ajoute quatre étapes.</p>
                             <button type="button" class="execute-actions" disabled>Exécuter</button>
                         </div>
@@ -2599,6 +2784,39 @@
                         <button type="button" class="start construction-runner-start">Démarrer</button>
                     </div>
                 </section>
+                <section class="fc" role="dialog" aria-label="Fleet Center" hidden></section>
+                <section class="construction-runner hide-panel" role="dialog" aria-label="Cacher mes ressources">
+                    <div class="header">
+                        <div><span class="construction-kicker">SIMULATION · AUCUNE DÉPENSE</span><h2>Cacher mes ressources</h2></div>
+                        <button type="button" class="close hide-close" aria-label="Fermer">×</button>
+                    </div>
+                    <div class="building-planner">
+                        <div class="plan-heading">
+                            <h3 class="hide-planet"></h3>
+                            <button type="button" class="hide-read">Lire ma planète</button>
+                        </div>
+                        <p class="hide-state" role="status"></p>
+                        <div class="hide-cats">
+                            ${Object.entries(HIDE_CATEGORIES).map(([key, name]) =>
+                                `<label><input type="checkbox" value="${key}" checked> ${name}</label>`).join('')}
+                        </div>
+                        <h3>Stock utilisable · millions</h3>
+                        <div class="construction-resource-grid">${planStockFields('hide-stock')}</div>
+                        <details><summary>Valeur des ressources et taille des lots</summary>
+                            <div class="construction-resource-grid">
+                                ${['Métal', 'Cristal', 'Deutérium'].map((label, i) =>
+                                    `<label>${label}<input class="hide-weight" inputmode="numeric" value="${i+1}"></label>`).join('')}
+                            </div>
+                            <label>Niveaux maximum par lot
+                                <select class="hide-limit"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>
+                            </label>
+                        </details>
+                        <div class="hide-list"></div>
+                        <div class="actions"><button class="start hide-calculate" type="button" disabled>Calculer la meilleure combinaison</button></div>
+                        <div class="plan-totals hide-result" aria-live="polite"></div>
+                        <p>Un lot par catégorie, sur la planète active uniquement. Vérifie les montants, les files, les prérequis et les délais dans OGame. Une amélioration terminée consomme les ressources. Le simulateur ne lance ni n’annule rien.</p>
+                    </div>
+                </section>
                 <section class="switch-fdv-runner" role="dialog" aria-label="Choisir Switch FDV">
                     <div class="header">
                         <div><span class="ghost-kicker">FORMES DE VIE</span><h2>Switch FDV</h2></div>
@@ -2815,6 +3033,20 @@
             cancelPendingActionSequence(7);
             closeConstructionRunner();
         });
+        const hiding = createHideCalculator(shadow.querySelector('.hide-panel'));
+        const fleetCenter = createFleetCenter(shadow.querySelector('.fc'));
+        for (const button of shadow.querySelectorAll('[data-fc-mode]')) {
+            button.addEventListener('click', () => {
+                closeDropdowns();
+                closePanel();
+                void fleetCenter.open(button.dataset.fcMode);
+            });
+        }
+        shadow.querySelector('.hide-launch').addEventListener('click', () => {
+            closeDropdowns();
+            closePanel();
+            hiding.open();
+        });
         const planner = createBuildingPlanner(refs.constructionRunner, showConstructionRunnerError);
         refs.constructionRunnerStart.addEventListener('click', () => {
             if (!planner.active()) return launchConstructionFromRunner();
@@ -3015,6 +3247,8 @@
         }
 
         function closePanel() {
+            hiding.close();
+            fleetCenter.close();
             refs.panel.classList.remove('open');
         }
 
@@ -3915,6 +4149,7 @@
             openConstructionRunner,
             openGhostRunner,
             openSwitchFdvRunner,
+            restoreFleetCenter: fleetCenter.restore,
             closePendingRunners: () => {
                 closeConstructionRunner();
                 closeGhostRunner();
@@ -9305,6 +9540,1029 @@
             normalized.push({ name, url });
         }
         return normalized;
+    }
+
+    function fleetCenterMarkup() {
+        const options = pairs => Object.entries(pairs).map(([key, label]) =>
+            '<option value="' + key + '">' + label + '</option>').join('');
+        const inputs = (entries, group) => entries.map(([key, label]) =>
+            '<label>' + label + '<input inputmode="numeric" autocomplete="off" data-' + group + '="' + key + '" placeholder="0"></label>').join('');
+        const ships = Object.entries(FC_SHIPS).map(([key, label]) =>
+            '<label class="fc-ship">' + label + '<small data-stock="' + key + '">—</small>' +
+            '<input inputmode="numeric" autocomplete="off" data-ship="' + key + '" placeholder="0"></label>');
+        return `
+            <div class="fc-row">
+                <div><strong class="fc-mode"></strong><h2>Fleet Center</h2><small class="fc-origin"></small></div>
+                <button type="button" class="fc-switch"></button>
+                <button type="button" class="fc-close" aria-label="Fermer le Fleet Center">×</button>
+            </div>
+            <fieldset class="fc-edit">
+                <div class="fc-grid">
+                    <div class="fc-card">
+                        <div class="fc-row"><strong>01 · Composition</strong><small>Dispo. / Envoi</small></div>
+                        <div class="fc-row"><select aria-label="Modèle de flotte" class="fc-model"></select>
+                            <button type="button" class="fc-clear">Vider</button></div>
+                        ${ships.slice(0,4).join('')}
+                        <details><summary>Autres vaisseaux · 11</summary>${ships.slice(4).join('')}</details>
+                        <details><summary>Enregistrer un modèle</summary>
+                            <div class="fc-row"><input aria-label="Nom du modèle" class="fc-name" maxlength="38" placeholder="Nom du modèle">
+                            <button type="button" class="fc-save">Sauver</button>
+                            <button type="button" class="fc-delete">Retirer</button></div>
+                            <small>Vaisseaux, vitesse, mission et type de cible. Pas de coordonnées ni de cargaison.</small>
+                        </details>
+                    </div>
+                    <div class="fc-card">
+                        <div class="fc-row"><strong>02 · Destination</strong><small class="fc-count"></small></div>
+                        <div class="fc-row"><select class="fc-target" aria-label="Cibles Attaques"></select>
+                            <button type="button" class="fc-random">Tirer une cible</button></div>
+                        <div class="fc-three">${inputs([['galaxy','Galaxie'],['system','Système'],['position','Position']], 'coord')}</div>
+                        <div class="fc-three">
+                            <label>Type<select class="fc-type">${options(FC_TYPES)}</select></label>
+                            <label>Mission<select class="fc-mission">${options(FC_MISSIONS)}</select></label>
+                            <label>Vitesse<select class="fc-speed">${Array.from({length:10}, (_,i) =>
+                                '<option value="' + (10-i) + '">' + (100-i*10) + ' %</option>').join('')}</select></label>
+                        </div>
+                        <strong>03 · Cargaison</strong><small> · unités</small>
+                        <div class="fc-three">${inputs(Object.entries(FC_RESOURCES), 'cargo')}</div>
+                        <button type="button" class="fc-all" aria-pressed="false">Tout charger : non</button>
+                    </div>
+                </div>
+            </fieldset>
+            <div class="fc-metrics"></div>
+            <details class="fc-native" hidden><summary>Vue Flotte OGame · contrôle du jeu</summary></details>
+            <div class="fc-frame"></div>
+            <div class="fc-footer">
+                <p class="fc-status" role="status"></p>
+                <div class="fc-row">
+                    <button type="button" class="fc-go">Calculer le trajet</button>
+                    <button type="button" class="fc-send" disabled>Envoyer la flotte</button>
+                </div>
+                <small class="fc-timing"></small>
+            </div>`;
+    }
+
+    function fcNumber(value, label) {
+        const raw = String(value ?? '').trim();
+        if (!raw) return 0;
+        if (!/^\d+(?:[\s.,]\d{3})*$/.test(raw)) throw new Error(label + ' : entier positif attendu.');
+        const n = Number(raw.replace(/\D/g, ''));
+        if (!Number.isSafeInteger(n)) throw new Error(label + ' : valeur trop élevée.');
+        return n;
+    }
+
+    function fcValidate(plan) {
+        if (!isValidAttackCoordinates(plan.coords)) throw new Error('Vérifie les trois coordonnées.');
+        if (!FC_MISSIONS[plan.mission] || !FC_TYPES[plan.type] ||
+            !Number.isInteger(plan.speed) || plan.speed < 1 || plan.speed > 10) throw new Error('Paramètres de vol invalides.');
+        if (!Object.keys(FC_SHIPS).some(key => plan.ships[key] > 0)) throw new Error('Sélectionne des vaisseaux.');
+        if ((plan.coords.position === 16) !== (plan.mission === 15) && plan.mission !== 6) {
+            throw new Error('Vérifie la position 16 pour les expéditions.');
+        }
+        if ((plan.type === 2) !== (plan.mission === 8)) throw new Error('Sélectionne Recycler et Débris ensemble.');
+        return plan;
+    }
+
+    function fcIdentity(doc) {
+        const meta = name => doc.querySelector('meta[name="ogame-' + name + '"]')?.content;
+        const player = meta('player-id');
+        const id = meta('planet-id');
+        const coords = planCoordinates(meta('planet-coordinates'));
+        const kind = meta('planet-type');
+        if (!player || !id || !coords || !kind) throw new Error('Départ OGame non identifié. Recharge la page du jeu.');
+        return { player, id, coords, kind, name: meta('planet-name') || coords,
+            key: [window.location.origin, player, id, coords, kind].join('|') };
+    }
+
+    function fcFleetPage(doc) {
+        const url = new URL(doc.location.href);
+        return url.origin === window.location.origin && url.searchParams.get('component') === 'fleetdispatch';
+    }
+
+    function fcUsable(el) {
+        if (!el?.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true' ||
+            el.matches('.disabled, .off, [hidden]')) return false;
+        const style = el.ownerDocument.defaultView.getComputedStyle(el);
+        return el.getClientRects().length && style.visibility !== 'hidden' && style.pointerEvents !== 'none';
+    }
+
+    function fcShip(doc, key) {
+        return doc.querySelector('#fleet1 input[name="' + key + '"], #military input[name="' + key +
+            '"], #civil input[name="' + key + '"]');
+    }
+
+    function fcAvailable(input) {
+        const amount = input?.closest('li')?.querySelector('.amount[data-value]');
+        return amount ? planNatural(amount.dataset.value) : null;
+    }
+
+    function fcFleetSlots(doc) {
+        const slot = doc.querySelector(ATTACK_FLEET_SLOTS_SELECTOR) ||
+            doc.querySelector('#slots > div:first-child span.tooltip.advice');
+        const match = slot?.textContent?.match(/(\d+)\s*\/\s*(\d+)/);
+        return match ? { used: Number(match[1]), max: Number(match[2]) } : null;
+    }
+
+    function fcMission(doc, dispatcher, mission) {
+        const active = doc.querySelector('#missions [data-mission].selected, #missions [aria-pressed="true"][data-mission]');
+        const selected = active?.dataset.mission || doc.querySelector('#missions .selected [data-mission]')?.dataset.mission;
+        const values = [...doc.querySelectorAll('#fleet2 input[name="mission"]')].map(el => Number(el.value)).filter(n => n > 0);
+        if (selected) values.push(Number(selected));
+        const live = Number(dispatcher?.mission ?? dispatcher?.missionId);
+        if (live > 0) values.push(live);
+        return values.length > 0 && values.every(value => value === mission);
+    }
+
+    function fcReadSpeed(doc, dispatcher) {
+        return Number(dispatcher?.realSpeedPercent || dispatcher?.speedPercent ||
+            doc.querySelector('#speedPercentage .step.selected')?.dataset.step || doc.querySelector('#speed')?.value);
+    }
+
+    function fcReadCargo(doc) {
+        return Object.fromEntries(Object.entries(FC_RESOURCES).map(([key,label]) => {
+            const input = doc.querySelector('#fleet2 #' + key);
+            if (!input) throw new Error('Champ manquant : ' + label);
+            return [key, fcNumber(input.value, label)];
+        }));
+    }
+
+    function fcCheckShips(doc, plan) {
+        for (const [key, label] of Object.entries(FC_SHIPS)) {
+            const input = fcShip(doc, key);
+            if (fcNumber(input?.value, label) !== (plan.ships[key] || 0)) {
+                throw new Error('Quantité non confirmée : ' + label + '. Vérifie la flotte disponible.');
+            }
+        }
+    }
+
+    function fcCheckFlight(doc, dispatcher, plan) {
+        fcCheckShips(doc, plan);
+        const slots = fcFleetSlots(doc);
+        if (slots && slots.used >= slots.max) throw new Error('Aucun emplacement de flotte disponible.');
+        for (const [key, n] of Object.entries(plan.coords)) {
+            if (Number(doc.querySelector('#fleet2 #' + key)?.value) !== n) throw new Error('Coordonnées modifiées par le jeu.');
+        }
+        if (Number(doc.querySelector('#fleet2 #type')?.value) !== plan.type) throw new Error('Type de destination non confirmé.');
+        if (!fcMission(doc, dispatcher, plan.mission)) throw new Error('Mission non confirmée dans OGame.');
+        if (fcReadSpeed(doc, dispatcher) !== plan.speed) throw new Error('Vitesse non confirmée dans OGame.');
+        const cargo = fcReadCargo(doc);
+        if (Object.keys(cargo).some(key => cargo[key] !== plan.cargo[key])) throw new Error('Cargaison modifiée par le jeu.');
+        const send = doc.querySelector('#sendFleet');
+        if (!fcUsable(send) || !send.classList.contains('on')) throw new Error('OGame ne permet pas cet envoi.');
+        return send;
+    }
+
+    function fcTrip(doc) {
+        const read = id => doc.querySelector('#fleet2 #' + id)?.textContent.trim() || '—';
+        const time = id => {
+            const value = read(id);
+            const stamp = parseGhostReturnTimeMs(value);
+            if (!Number.isFinite(stamp)) return value;
+            const display = timeZone => new Date(stamp).toLocaleString('fr-FR', {
+                timeZone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+            });
+            return display(GHOST_FRANCE_TIME_ZONE) + ' FR (' + display(GHOST_JAPAN_TIME_ZONE) + ' JP)';
+        };
+        return 'Durée : ' + read('duration') + ' · Conso. : ' + read('consumption') + ' · Soute libre : ' +
+            read('storage') + '\nArrivée : ' + time('arrivalTime') + '\nRetour : ' + time('returnTime');
+    }
+
+    function fcSuccess(doc) {
+        return [...doc.querySelectorAll('#notifyContent, #notification, .success, #fleetstatus, [role="alert"], [role="status"]')]
+            .some(el => el.getClientRects().length && el.ownerDocument.defaultView.getComputedStyle(el).opacity !== '0' &&
+                FLEET_SENT_MESSAGE.test(el.innerText || el.textContent));
+    }
+
+    async function fcWait(read, alive, failure, limit = ELEMENT_TIMEOUT_MS) {
+        const end = Date.now() + limit;
+        do {
+            if (!alive()) throw new Error('Préparation interrompue.');
+            const value = read();
+            if (value) return value;
+            await delay(80);
+        } while (Date.now() < end);
+        throw new Error(failure);
+    }
+
+    async function fcPrepare(doc, dispatcher, plan, alive) {
+        const wait = (read, label) => fcWait(read, alive, label + ' : non confirmé par OGame.');
+        const usable = selector => {
+            const el = doc.querySelector(selector);
+            return fcUsable(el) && el;
+        };
+        const field = id => doc.querySelector('#fleet2 #' + id);
+        const touch = (input, n) => {
+            if (!alive()) throw new Error('Préparation interrompue.');
+            if (fcNumber(input.value, input.name) !== n) setFormControlValue(input, String(n));
+        };
+        const back = usable('#backToFleet1');
+        if (back) back.click();
+        await wait(() => doc.querySelector('#fleet1')?.getClientRects().length &&
+            Object.keys(FC_SHIPS).some(key => fcShip(doc, key)),
+            'Sélection de flotte');
+        const slots = fcFleetSlots(doc);
+        if (slots && slots.used >= slots.max) throw new Error('Tous les emplacements sont occupés.');
+        for (const [key, label] of Object.entries(FC_SHIPS)) {
+            const input = fcShip(doc, key);
+            const available = fcAvailable(input);
+            const requested = plan.ships[key] || 0;
+            if (requested && (!input || input.disabled || (available != null && requested > available))) {
+                throw new Error(label + ' : quantité indisponible' + (available == null ? '.' : ' (' + available + ').'));
+            }
+            if (input) touch(input, requested);
+        }
+        const next = await wait(() => usable('#continueToFleet2'), 'Continuer');
+        fcCheckShips(doc, plan);
+        next.click();
+        await wait(() => usable('#fleet2 #position'), 'Destination');
+        for (const [key, n] of Object.entries(plan.coords)) touch(field(key), n);
+        if (Number(field('type')?.value) !== plan.type) {
+            const type = await wait(() => usable(({1:'#pbutton',2:'#dbutton',3:'#mbutton'})[plan.type]), 'Type de cible');
+            type.click();
+        }
+        await wait(() => Number(field('type')?.value) === plan.type, 'Type de cible');
+        const mission = await wait(() => usable('#missionButton' + plan.mission), FC_MISSIONS[plan.mission]);
+        if (!fcMission(doc, dispatcher, plan.mission)) mission.click();
+        await wait(() => fcMission(doc, dispatcher, plan.mission), 'Mission');
+        if (fcReadSpeed(doc, dispatcher) !== plan.speed) {
+            const step = await wait(() => usable('#speedPercentage .step[data-step="' + plan.speed + '"]'), 'Vitesse');
+            step.click();
+            if (fcReadSpeed(doc, dispatcher) !== plan.speed && dispatcher?.setFleetPercent) {
+                dispatcher.speedPercent = dispatcher.realSpeedPercent = plan.speed;
+                dispatcher.setFleetPercent(plan.speed);
+                dispatcher.percentageBarInstance?.setValue(plan.speed);
+                dispatcher.refresh();
+            }
+            await wait(() => fcReadSpeed(doc, dispatcher) === plan.speed, 'Vitesse');
+        }
+        for (const key of Object.keys(FC_RESOURCES)) touch(field(key), 0);
+        if (plan.all) {
+            const all = await wait(() => usable('#allresources'), 'Chargement');
+            all.click();
+        } else {
+            for (const [key,n] of Object.entries(plan.cargo)) touch(field(key), n);
+        }
+        await wait(() => usable('#sendFleet.on') && /\d+:\d{2}:\d{2}/.test(field('duration')?.textContent) &&
+            /\d/.test(field('consumption')?.textContent), 'Trajet et autorisation d’envoi');
+        // Attendre un second relevé après les mises à jour asynchrones des coordonnées.
+        const metrics = () => ['duration','consumption','storage'].map(key => field(key)?.textContent).join('|');
+        let last = metrics();
+        let stableSince = Date.now();
+        await wait(() => {
+            const updated = metrics();
+            if (updated !== last) { last = updated; stableSince = Date.now(); }
+            return Date.now() - stableSince >= 250;
+        }, 'Stabilisation du trajet');
+        const resolved = plan.all ? { ...plan, cargo: fcReadCargo(doc) } : plan;
+        if (resolved.all && !Object.values(resolved.cargo).some(Boolean)) throw new Error('Aucune ressource chargée.');
+        fcCheckFlight(doc, dispatcher, resolved);
+        return { plan: resolved, flight: metrics() };
+    }
+
+    function createFleetCenter(panel) {
+        let initialized = false, mode, identity, modelKey, presets, generation = 0, started, prepared;
+        let frame, busy = false, pending = false, uncertain = false;
+        const q = selector => panel.querySelector(selector);
+        const all = selector => [...panel.querySelectorAll(selector)];
+        const view = () => mode === 'inline' ? document : frame?.contentDocument;
+        const dispatcher = doc => doc === document ? unsafeWindow?.fleetDispatcher : doc.defaultView?.fleetDispatcher;
+        const running = () => getRunState().status === 'running' || Boolean(GM_getValue(ACTION_SEQUENCE_KEY, null));
+        const form = group => Object.fromEntries(all('[data-' + group + ']').map(input =>
+            [input.dataset[group], fcNumber(input.value, input.dataset[group])]));
+        const write = (group, data) => {
+            for (const el of all('[data-' + group + ']')) el.value = data?.[el.dataset[group]] || '';
+        };
+        const say = (text, warn = false) => {
+            q('.fc-status').textContent = text;
+            q('.fc-status').dataset.warn = String(warn);
+        };
+        const error = e => say(e.message || String(e), true);
+        function controls() {
+            q('.fc-edit').disabled = busy || uncertain;
+            q('.fc-go').disabled = busy;
+            q('.fc-go').textContent = uncertain ? 'J’ai vérifié les mouvements · réinitialiser' : 'Calculer le trajet';
+            q('.fc-send').disabled = busy || !prepared || uncertain;
+            q('.fc-switch').disabled = busy || uncertain;
+            q('.fc-close').disabled = pending;
+        }
+        function invalidate() {
+            prepared = null;
+            q('.fc-metrics').textContent = '';
+            q('.fc-timing').textContent = '';
+            controls();
+        }
+        function close() {
+            if (!initialized || pending || panel.hidden) return;
+            generation++;
+            panel.hidden = true;
+            frame?.remove();
+            frame = null;
+            busy = false;
+            prepared = null;
+        }
+        function snapshot() {
+            return {
+                ships: form('ship'), coords: form('coord'), cargo: form('cargo'),
+                speed: Number(q('.fc-speed').value), type: Number(q('.fc-type').value),
+                mission: Number(q('.fc-mission').value), all: q('.fc-all').getAttribute('aria-pressed') === 'true',
+            };
+        }
+        function setAll(enabled) {
+            q('.fc-all').setAttribute('aria-pressed', String(enabled));
+            q('.fc-all').textContent = 'Tout charger : ' + (enabled ? 'oui' : 'non');
+            all('[data-cargo]').forEach(input => { input.disabled = enabled; });
+            if (enabled) write('cargo', {});
+        }
+
+        function targetFor(coords) {
+            const key = getAttackCoordinateKey(coords);
+            return key && getStoredConfig(13).links.find(url =>
+                getAttackCoordinateKey(parseAttackCoordinatesFromUrl(url)) === key);
+        }
+        function updateTarget() {
+            const coords = form('coord');
+            const url = targetFor(coords);
+            q('.fc-target').value = url || '';
+            q('.fc-count').textContent = url ? 'Compteur · ' + (getStoredConfig(13).attackCounters[url] || 0) : 'Manuelle';
+        }
+        function selectRandom() {
+            const config = getStoredConfig(13);
+            const old = q('.fc-target').value;
+            const min = Math.min(...config.links.map(link => config.attackCounters[link] || 0));
+            const hasAlternative = config.links.some(link => link !== old && (config.attackCounters[link] || 0) === min);
+            const target = chooseLeastUsedAttackTarget(config, hasAlternative ? old : '');
+            write('coord', parseAttackCoordinatesFromUrl(target.url));
+            updateTarget();
+        }
+        function loadTargets() {
+            const config = getStoredConfig(13);
+            const select = q('.fc-target');
+            select.replaceChildren(new Option('Saisie libre · ' + config.links.length + ' cibles', ''));
+            for (const url of config.links) {
+                const coords = parseAttackCoordinatesFromUrl(url);
+                if (coords) select.add(new Option('[' + getAttackCoordinateKey(coords) + '] · ' +
+                    (config.attackCounters[url] || 0), url));
+            }
+            q('.fc-random').disabled = config.links.length === 0;
+        }
+
+        function populateModels(selected = 0) {
+            q('.fc-model').replaceChildren(...presets.map((p,i) => new Option(p.name, String(i))));
+            q('.fc-model').selectedIndex = Math.max(0, Math.min(presets.length - 1, selected));
+            q('.fc-delete').disabled = q('.fc-model').selectedIndex < 3;
+        }
+        function applyModel(p) {
+            write('ship', p.ships);
+            q('.fc-mission').value = String(p.mission);
+            q('.fc-type').value = String(p.type);
+            q('.fc-speed').value = String(p.speed);
+            q('.fc-name').value = '';
+            q('.fc-delete').disabled = q('.fc-model').selectedIndex < 3;
+        }
+        function saveModels() {
+            GM_setValue(modelKey, { custom: presets.slice(3), selected: q('.fc-model').selectedIndex });
+        }
+        function syncStocks(doc) {
+            const slots = doc && fcFleetSlots(doc);
+            q('.fc-origin').textContent = identity.name + ' · ' + identity.coords + (identity.kind === 'moon' ? ' · Lune' : '') +
+                (slots ? ' · Flottes ' + slots.used + '/' + slots.max : '');
+            for (const label of all('[data-stock]')) {
+                const stock = doc ? fcAvailable(fcShip(doc, label.dataset.stock)) : null;
+                label.textContent = stock == null ? '—' : formatInteger(stock);
+            }
+        }
+        function ensureSource(doc) {
+            if (!doc || !fcFleetPage(doc) || fcIdentity(doc).key !== identity.key ||
+                fcIdentity(document).key !== identity.key) throw new Error('Page ou planète de départ différente. Rouvre Fleet Center.');
+            if (running()) throw new Error('Une séquence est déjà active.');
+        }
+        async function persist(state) {
+            const tab = await getTabData();
+            if (state) tab[FC_TAB_KEY] = { ...state, source: identity.key, created: Date.now() };
+            else delete tab[FC_TAB_KEY];
+            await saveTabData(tab);
+        }
+        function init() {
+            if (initialized) return;
+            initialized = true;
+            panel.innerHTML = fleetCenterMarkup();
+            const click = (name, action) => q('.fc-' + name).addEventListener('click', async () => {
+                try { await action(); } catch (e) { error(e); }
+            });
+            click('close', close);
+            click('go', preview);
+            click('send', submit);
+            click('switch', () => open(mode === 'inline' ? 'standalone' : 'inline', snapshot()));
+            click('random', () => { invalidate(); selectRandom(); say('Nouvelle cible · vérifie le trajet.'); });
+            click('clear', () => { invalidate(); write('ship', {}); say('Composition vidée.'); });
+            click('all', () => { invalidate(); setAll(!snapshot().all); say('Cargaison à recalculer.'); });
+            click('save', () => {
+                const name = q('.fc-name').value.trim();
+                if (!name || presets.some(p => p.name === name)) throw new Error('Choisis un nouveau nom unique.');
+                const { ships, speed, mission, type } = snapshot();
+                if (!Object.values(ships).some(Boolean)) throw new Error('Ajoute au moins un vaisseau.');
+                presets.push({ name, ships, speed, mission, type });
+                populateModels(presets.length - 1);
+                saveModels();
+                q('.fc-name').value = '';
+                say('Modèle mémorisé pour ce compte et cet univers.');
+            });
+            click('delete', () => {
+                const i = q('.fc-model').selectedIndex;
+                if (i < 3) return;
+                presets.splice(i,1);
+                populateModels();
+                saveModels();
+                applyModel(presets[0]);
+                invalidate();
+                say('Modèle retiré.');
+            });
+            q('.fc-edit').addEventListener('input', event => {
+                const input = event.target;
+                if (input === q('.fc-name')) return;
+                invalidate();
+                try {
+                    if (input === q('.fc-model')) {
+                        applyModel(presets[input.selectedIndex]);
+                        saveModels();
+                    }
+                    if (input === q('.fc-target')) write('coord', parseAttackCoordinatesFromUrl(input.value));
+                    if (input === q('.fc-mission')) {
+                        if (input.value === '15') q('[data-coord=position]').value = '16';
+                        if (input.value === '8') q('.fc-type').value = '2';
+                        else if (q('.fc-type').value === '2') q('.fc-type').value = '1';
+                    }
+                    if (input.hasAttribute('data-coord') || input.tagName === 'SELECT') updateTarget();
+                    say('Paramètres modifiés · calcule le trajet avant envoi.');
+                } catch (e) { error(e); }
+            });
+        }
+
+        async function open(nextMode, draft, since = Date.now(), recovering = false) {
+            if (pending) return;
+            close();
+            init();
+            panel.hidden = false;
+            panel.scrollTop = 0;
+            mode = nextMode;
+            started = since;
+            uncertain = false;
+            const opening = ++generation;
+            q('.fc-native').hidden = true;
+            q('.fc-native').open = false;
+            q('.fc-mode').textContent = mode === 'inline' ? 'A · INTÉGRÉE' : 'B · INDÉPENDANTE';
+            q('.fc-switch').textContent = mode === 'inline' ? 'Vers B' : 'Vers A';
+            invalidate();
+            try {
+                if (running()) throw new Error('Termine ou arrête ta séquence avant d’ouvrir Fleet Center.');
+                identity = fcIdentity(document);
+                if (!recovering) {
+                    const saved = (await getTabData())[FC_TAB_KEY];
+                    if (opening !== generation || panel.hidden) return;
+                    if (saved?.receipt && saved.source === identity.key) {
+                        uncertain = true;
+                        draft = saved.receipt.plan;
+                    }
+                }
+                if (mode === 'inline' && !fcFleetPage(document) && !recovering && !uncertain) {
+                    busy = true;
+                    controls();
+                    say('Ouverture de la vue Flotte…');
+                    await persist({ draft, started });
+                    if (opening !== generation || panel.hidden) return;
+                    window.location.assign(new URL('/game/index.php?page=ingame&component=fleetdispatch', window.location.origin).href);
+                    return;
+                }
+                modelKey = ['fleetCenterModels', window.location.origin, identity.player].join('|');
+                const models = GM_getValue(modelKey, {});
+                presets = [
+                    { name:'Pillage standard', ships:{ transporterSmall:ATTACK_TRANSPORTER_COUNT }, speed:10, type:1, mission:1 },
+                    { name:'Transport', ships:{ transporterLarge:1 }, speed:10, type:1, mission:3 },
+                    { name:'Espionnage', ships:{ espionageProbe:1 }, speed:10, type:1, mission:6 },
+                    ...(models.custom || []),
+                ];
+                populateModels(models.selected);
+                applyModel(draft || presets[q('.fc-model').selectedIndex]);
+                loadTargets();
+                write('coord', draft?.coords || {});
+                write('cargo', draft?.cargo || {});
+                setAll(Boolean(draft?.all));
+                if (!draft && getStoredConfig(13).links.length && q('.fc-mission').value === '1') selectRandom();
+                updateTarget();
+                syncStocks(mode === 'inline' && fcFleetPage(document) ? document : null);
+                if (uncertain) {
+                    controls();
+                    say('Envoi précédent incertain. Vérifie les mouvements avant toute nouvelle mission.', true);
+                    return;
+                }
+                say(mode === 'inline' ? 'Vue Flotte connectée · vérifie la cible.' :
+                    'Préparation locale · la vue Flotte sera chargée au premier calcul.');
+            } catch (e) {
+                busy = false;
+                controls();
+                q('.fc-go').disabled = q('.fc-edit').disabled = q('.fc-switch').disabled = true;
+                error(e);
+            }
+        }
+
+        async function preview() {
+            if (busy || panel.hidden) return;
+            if (uncertain) {
+                await persist(null);
+                uncertain = false;
+                invalidate();
+                say('Aucune relance automatique. Vérifie ou change la cible.');
+                return;
+            }
+            invalidate();
+            const plan = fcValidate(snapshot());
+            const tick = Date.now();
+            const token = generation;
+            const alive = () => generation === token && !panel.hidden && !running();
+            busy = true;
+            controls();
+            let loading = false;
+            try {
+                if (!alive()) throw new Error('Séquence déjà active.');
+                say('Calcul OGame en cours…');
+                if (mode === 'standalone' && !frame) {
+                    loading = true;
+                    frame = document.createElement('iframe');
+                    frame.title = 'Vue Flotte officielle';
+                    frame.src = new URL('/game/index.php?page=ingame&component=fleetdispatch', window.location.origin).href;
+                    q('.fc-native').hidden = false;
+                    q('.fc-frame').replaceChildren(frame);
+                }
+                const doc = await fcWait(() => {
+                    const d = view();
+                    return d && fcFleetPage(d) && d.readyState !== 'loading' && d.querySelector('#fleet1') && d;
+                }, alive, 'Vue Flotte indisponible. Essaie la vue intégrée (A).', 12000);
+                ensureSource(doc);
+                loading = false;
+                syncStocks(doc);
+                const ready = await fcPrepare(doc, dispatcher(doc), plan, () => alive() && view() === doc);
+                if (!alive() || doc !== view()) return;
+                ensureSource(doc);
+                prepared = { ...ready, doc, original: JSON.stringify(plan), at: Date.now() };
+                const resolved = ready.plan;
+                if (plan.all) {
+                    write('cargo', resolved.cargo);
+                    prepared.original = JSON.stringify(snapshot());
+                }
+                const target = getAttackCoordinateKey(plan.coords);
+                const manifest = Object.entries(plan.ships).filter(([,n]) => n)
+                    .map(([key,n]) => formatInteger(n) + ' ' + FC_SHIPS[key]).join(' · ');
+                q('.fc-metrics').textContent = manifest + '\n' + fcTrip(doc);
+                q('.fc-timing').textContent = 'Ouverture et saisie : ' + ((tick - started) / 1000).toFixed(1) +
+                    ' s · attente du jeu : ' + ((Date.now() - tick) / 1000).toFixed(2) + ' s';
+                say(FC_MISSIONS[plan.mission] + ' · ' + identity.coords + ' → ' +
+                    FC_TYPES[plan.type] + ' [' + target + '] à ' + plan.speed * 10 + ' %. Vérifie avant de confirmer.');
+            } catch (e) {
+                if (token !== generation) return;
+                if (loading) {
+                    frame?.remove();
+                    frame = null;
+                    q('.fc-native').hidden = true;
+                }
+                error(e);
+            } finally {
+                if (generation === token) { busy = false; controls(); }
+            }
+        }
+
+        function checkedSend(record) {
+            const doc = view();
+            ensureSource(doc);
+            if (doc !== record.doc || JSON.stringify(snapshot()) !== record.original ||
+                Date.now() - record.at > 60000) throw new Error('Aperçu modifié ou expiré. Recalcule le trajet.');
+            const metrics = ['duration','consumption','storage'].map(key =>
+                doc.querySelector('#fleet2 #' + key)?.textContent).join('|');
+            if (metrics !== record.flight) throw new Error('Le trajet a changé. Recalcule-le.');
+            return fcCheckFlight(doc, dispatcher(doc), record.plan);
+        }
+
+        async function submit() {
+            if (!prepared || busy || panel.hidden || uncertain) return;
+            const record = prepared;
+            prepared = null;
+            pending = busy = true;
+            controls();
+            let clicked = false;
+            try {
+                checkedSend(record);
+                const { doc, plan } = record;
+                const receipt = {
+                    plan, hadSuccess: fcSuccess(doc), slots: fcFleetSlots(doc),
+                    target: plan.mission === 1 && plan.type === 1 ? targetFor(plan.coords) : null,
+                    deadline: Date.now() + ELEMENT_TIMEOUT_MS,
+                };
+                await persist({ receipt });
+                const send = checkedSend(record);
+                say('Envoi demandé · attente de la réponse du jeu…');
+                clicked = true;
+                send.click();
+                await confirm(receipt);
+            } catch (e) {
+                if (!clicked) await persist(null);
+                uncertain = clicked;
+                error(e);
+            } finally {
+                busy = pending = false;
+                controls();
+            }
+        }
+
+        async function confirm(receipt) {
+            let oldNotice = receipt.hadSuccess;
+            while (Date.now() <= receipt.deadline) {
+                const doc = view();
+                if (doc?.readyState !== 'loading' && doc?.querySelector('meta[name="ogame-planet-id"]')) {
+                    if (fcIdentity(doc).key !== identity.key) throw new Error('Planète modifiée : vérifie les mouvements.');
+                    const fresh = fcSuccess(doc);
+                    const slots = fcFleetSlots(doc);
+                    const returned = !fcUsable(doc.querySelector('#sendFleet')) &&
+                        Boolean(doc.querySelector('#fleet1')?.getClientRects().length);
+                    const progressed = slots && receipt.slots && slots.max === receipt.slots.max &&
+                        slots.used === receipt.slots.used + 1 && returned;
+                    if ((!oldNotice && fresh) || progressed) {
+                        await persist(null);
+                        const url = receipt.target;
+                        if (url && getStoredConfig(13).links.includes(url)) incrementAttackUrlCounter(url);
+                        syncStocks(doc);
+                        loadTargets();
+                        updateTarget();
+                        say('Envoi confirmé vers [' + getAttackCoordinateKey(receipt.plan.coords) +
+                            ']. Choisis la prochaine cible, puis recalcule.');
+                        q('.fc-metrics').textContent = '';
+                        started = Date.now();
+                        return;
+                    }
+                    oldNotice = fresh;
+                }
+                await delay(160);
+            }
+            throw new Error('Envoi non confirmé. Vérifie les mouvements de flotte. Pas de nouvelle tentative automatique.');
+        }
+
+        async function restore() {
+            if (!fcFleetPage(document) || running() || !panel.hidden) return;
+            const state = (await getTabData())[FC_TAB_KEY];
+            if (!state || running() || !panel.hidden) return;
+            let current;
+            try { current = fcIdentity(document); } catch { return; }
+            if (state.source !== current.key) return;
+            if (!state.receipt) {
+                await persist(null);
+                if (Date.now() - state.created < 60000) await open('inline', state.draft, state.started);
+                return;
+            }
+            await open('inline', state.receipt.plan, state.created, true);
+            pending = busy = true;
+            controls();
+            try {
+                await confirm(state.receipt);
+            } catch (e) {
+                uncertain = true;
+                error(e);
+            } finally {
+                pending = busy = false;
+                controls();
+            }
+        }
+        return { open, close, restore };
+    }
+
+    function hideTechnology(id) {
+        const building = Object.keys(BUILDING_COSTS).find(key => planTech(key) === id);
+        if (building) return { category: planRace(building) ? 'lifeBuildings' : 'buildings', building };
+        if (id === 44) return { category: 'buildings', base: [20000, 20000, 1000, 200] };
+        const base = HIDE_RESEARCH[id];
+        return base ? { category: id >= 10000 ? 'lifeScience' : 'science', base } : null;
+    }
+
+    function hideLevelPrices(item, maxLevels) {
+        const { id, level, rate } = item;
+        const tech = hideTechnology(id);
+        if (!tech || !Number.isInteger(level) || level < 0 || level > 150 ||
+            !Number.isInteger(rate) || rate < 0 || rate > 10000) throw new Error('Niveau ou réduction invalide.');
+        const [m, c, d, growth] = tech.base ?? BUILDING_COSTS[tech.building].slice(1);
+        const values = [];
+        for (let step = 1; step <= maxLevels; step++) {
+            const n = level + step;
+            const num = BigInt(growth) ** BigInt(n - 1) * (id >= 10000 ? BigInt(n) : 1n);
+            const den = 100n ** BigInt(n - 1);
+            values.push([m, c, d].map(amount => {
+                const raw = BigInt(amount) * num;
+                const cost = id === 124 ? (raw + den * 50n) / (den * 100n) * 100n : raw / den;
+                return cost * BigInt(10000 - rate) / 10000n;
+            }));
+        }
+        return values;
+    }
+
+    function hideConflict(a, b) {
+        return (a.id === 31 && b.category === 'science') ||
+            (a.id === 15 && b.category === 'lifeBuildings') ||
+            (a.category === 'lifeBuildings' && a.id % 100 === 3 && b.category === 'lifeScience');
+    }
+
+    // Recherche exacte : une option (ou aucune) par file, sur un stock unique.
+    function optimizeHiding(items, stock, maxLevels = 5, weights = [1n, 2n, 3n]) {
+        if (!validStock(stock) || !validStock(weights) || weights.some(n => !n) ||
+            !Number.isInteger(maxLevels) || maxLevels < 1 || maxLevels > 5) {
+            throw new Error('Stock, poids ou nombre de niveaux invalide.');
+        }
+        const score = cost => cost.reduce((s, n, i) => s + weights[i] * n, 0n);
+        const groups = new Map();
+        const seen = new Set();
+        for (const item of items) {
+            const tech = hideTechnology(item.id);
+            if (!tech || seen.has(item.id)) continue;
+            seen.add(item.id);
+            const { category } = tech;
+            if (!groups.has(category)) groups.set(category, []);
+            let cost = emptyStock();
+            const prices = hideLevelPrices(item, maxLevels);
+            for (let i = 0; i < prices.length; i++) {
+                cost = addStock(cost, prices[i]);
+                if (cost.some((n, k) => n > stock[k])) break;
+                if (!sumStock(cost)) continue;
+                groups.get(category).push({ ...item, category, steps: i + 1, cost, score: score(cost) });
+            }
+        }
+        const lists = [...groups.values()].filter(list => list.length);
+        for (const list of lists) list.sort((a, b) => Number(b.score - a.score));
+        lists.sort((a, b) => a.length - b.length);
+        const upper = [0n];
+        const maxima = [emptyStock()];
+        for (const list of [...lists].reverse()) {
+            upper.unshift(upper[0] + list[0].score);
+            maxima.unshift(addStock(maxima[0], emptyStock().map((zero, k) =>
+                list.reduce((m, x) => x.cost[k] > m ? x.cost[k] : m, zero))));
+        }
+        const chosen = [];
+        let best = { score: 0n, cost: emptyStock(), choices: [] };
+        function visit(index, used, value) {
+            if (value > best.score) best = { score: value, cost: used, choices: [...chosen] };
+            if (index === lists.length || value + upper[index] <= best.score) return;
+            const cap = maxima[index].map((m, k) => m < stock[k] - used[k] ? m : stock[k] - used[k]);
+            if (value + score(cap) <= best.score) return;
+            for (const choice of lists[index]) {
+                const combined = value + choice.score;
+                if (combined + upper[index + 1] <= best.score) break;
+                if (choice.cost.some((n, k) => used[k] + n > stock[k])) continue;
+                if (chosen.some(x => hideConflict(x, choice) || hideConflict(choice, x))) continue;
+                chosen.push(choice);
+                visit(index + 1, addStock(used, choice.cost), combined);
+                chosen.pop();
+                if (index + 1 === lists.length) break;
+            }
+            visit(index + 1, used, value);
+        }
+        visit(0, emptyStock(), 0n);
+        return { ...best, remaining: deficit(stock, best.cost), stockScore: score(stock),
+            candidates: lists.reduce((n, list) => n + list.length, 0) };
+    }
+
+    function hidePlanet(doc) {
+        const meta = key => doc.querySelector('meta[name="ogame-' + key + '"]')?.content;
+        const id = meta('planet-id');
+        const coords = planCoordinates(meta('planet-coordinates'));
+        if (meta('planet-type') !== 'planet' || !id || !coords || !meta('player-id')) return null;
+        return { id, coords, player: meta('player-id'), name: meta('planet-name') || coords };
+    }
+
+    function hideStocks(doc) {
+        return ['metal', 'crystal', 'deuterium'].map(key => {
+            const raw = doc.querySelector('#resources_' + key)?.dataset.raw ?? '';
+            return /^\d+(?:\.\d+)?$/.test(raw) ? BigInt(raw.split('.')[0]) : null;
+        });
+    }
+
+    function readHideItems(doc, category) {
+        const items = [];
+        for (const node of doc.querySelectorAll('li[data-technology]')) {
+            const id = Number(node.dataset.technology);
+            const info = hideTechnology(id);
+            if (info?.category !== category) continue;
+            const level = planNatural(node.querySelector('.level[data-value]')?.dataset.value);
+            if (level == null || level > 150) continue;
+            const name = node.getAttribute('aria-label')?.trim() ||
+                BUILDING_COSTS[info.building]?.[0] || 'Technologie ' + id;
+            items.push({ id, category, name, level, available: node.dataset.status === 'on',
+                running: node.dataset.status === 'active', rate: 0 });
+        }
+        return items;
+    }
+
+    function applyHideDiscounts(items) {
+        const levels = new Map(items.filter(x => x.category === 'lifeBuildings').map(x => [x.id, x.level]));
+        const lab = [11103, 12103, 13103, 14103].find(id => levels.has(id));
+        for (const item of items) {
+            const { building } = hideTechnology(item.id);
+            if (building && levels.has(12108)) {
+                item.rate = planDiscount(building, { race: 2, monument: levels.get(12108),
+                    minerals: levels.get(12111) }, item.level);
+            }
+            if (lab && item.category === 'lifeScience') item.rate = Math.min(2500, levels.get(lab) * 25);
+        }
+    }
+
+    async function loadHideSnapshot(planet, signal, report) {
+        const items = [];
+        const missing = [];
+        let stock = hideStocks(document);
+        const pages = [
+            ['supplies', 'buildings', 'Ressources'],
+            ['facilities', 'buildings', 'Installations'],
+            ['research', 'science', 'Recherches'],
+            ['lfbuildings', 'lifeBuildings', 'Bâtiments FDV'],
+            ['lfresearch', 'lifeScience', 'Recherches FDV'],
+        ];
+        for (const [component, category, label] of pages) {
+            report(label);
+            let doc;
+            try {
+                // Lecture seule de la planète active : jamais de cp ni d’action dans l’URL.
+                const url = new URL('/game/index.php?page=ingame&component=' + component, window.location.origin);
+                const response = await fetch(url.href, { mode: 'same-origin', credentials: 'same-origin',
+                    cache: 'no-store', signal });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const html = await response.text();
+                doc = new DOMParser().parseFromString(html, 'text/html');
+            } catch (error) {
+                if (signal.aborted) throw error;
+                missing.push(label);
+                continue;
+            }
+            const active = hidePlanet(doc);
+            if (!active || active.player !== planet.player || active.id !== planet.id || active.coords !== planet.coords) {
+                throw new Error('Départ non confirmé ou planète modifiée. Recharge la planète mère.');
+            }
+            const values = readHideItems(doc, category);
+            if (!values.length) missing.push(label);
+            items.push(...values);
+            const latest = hideStocks(doc);
+            if (validStock(latest)) stock = latest;
+        }
+        if (!items.length) throw new Error('Aucun niveau lisible sur cette planète.');
+        applyHideDiscounts(items);
+        return { items, missing, stock };
+    }
+
+    function createHideCalculator(panel) {
+        const one = selector => panel.querySelector(selector);
+        const many = selector => [...panel.querySelectorAll(selector)];
+        const read = one('.hide-read');
+        const calculate = one('.hide-calculate');
+        const state = one('.hide-state');
+        const list = one('.hide-list');
+        const result = one('.hide-result');
+        const stocks = many('.hide-stock');
+        const categories = many('.hide-cats input');
+        const number = new Intl.NumberFormat('fr-FR');
+        const format = amounts => amounts.map((n, i) =>
+            ['Métal ', 'Cristal ', 'Deut. '][i] + number.format(n)).join(' · ');
+        let planet, controller, fields = [];
+        function close() {
+            controller?.abort();
+            controller = null;
+            panel.classList.remove('open');
+        }
+        function open() {
+            planet = hidePlanet(document);
+            const url = getStoredConfig(7).constructionLoadingUrl;
+            const sourceId = url && new URL(url).searchParams.get('cp');
+            const mismatch = sourceId && new URL(url).origin === window.location.origin && sourceId !== planet?.id;
+            panel.classList.add('open');
+            panel.scrollTop = 0;
+            list.replaceChildren();
+            result.replaceChildren();
+            fields = [];
+            calculate.disabled = true;
+            stocks.forEach(input => { input.value = ''; });
+            one('.hide-planet').textContent = planet ? planet.name + ' [' + planet.coords + ']' : 'Planète non détectée';
+            read.disabled = !planet || Boolean(mismatch);
+            state.textContent = read.disabled ? 'Ouvre la planète mère configurée dans Constructions, pas sa lune.' :
+                'Vérifie que tu es sur ta planète mère, puis lis les niveaux et les stocks. Les poids par défaut sont 1 / 2 / 3.';
+        }
+
+        function renderItems(items) {
+            fields = [];
+            list.replaceChildren();
+            for (const category of categories) {
+                const group = items.filter(x => x.category === category.value);
+                const section = document.createElement('details');
+                section.hidden = !category.checked;
+                section.dataset.category = category.value;
+                const summary = document.createElement('summary');
+                const busy = group.some(x => x.running);
+                const count = busy ? 0 : group.filter(x => x.available).length;
+                summary.textContent = HIDE_CATEGORIES[category.value] + ' · ' +
+                    (!group.length ? 'non lus' : busy ? 'file occupée' : count + ' disponibles sur ' + group.length);
+                section.appendChild(summary);
+                for (const item of group) {
+                    const row = document.createElement('div');
+                    row.className = 'hide-row';
+                    row.innerHTML = `<label><input type="checkbox"><span></span></label>
+                        <label>Niveau<input inputmode="numeric" maxlength="3"></label>
+                        <label>Réduc. %<input inputmode="decimal"></label>`;
+                    const [toggle, level, discount] = row.querySelectorAll('input');
+                    row.querySelector('span').textContent = item.name + (item.running ? ' · en cours' : '');
+                    toggle.checked = item.available && !busy;
+                    level.value = item.level;
+                    discount.value = item.rate / 100;
+                    fields.push({ item, category, toggle, level, discount });
+                    section.appendChild(row);
+                }
+                list.appendChild(section);
+            }
+        }
+
+        read.addEventListener('click', async () => {
+            const request = new AbortController();
+            controller = request;
+            read.disabled = calculate.disabled = true;
+            list.replaceChildren();
+            result.replaceChildren();
+            fields = [];
+            const timeout = window.setTimeout(() => request.abort(), 30000);
+            try {
+                const snapshot = await loadHideSnapshot(planet, request.signal, label => {
+                    state.textContent = 'Lecture · ' + label + '…';
+                });
+                if (controller !== request) return;
+                stocks.forEach((input, i) => { input.value = planMillions(snapshot.stock[i]); });
+                renderItems(snapshot.items);
+                state.textContent = (snapshot.missing.length ? 'Non lus : ' + snapshot.missing.join(', ') + '. ' : '') +
+                    'Seules les améliorations signalées disponibles sont cochées. Vérifie les niveaux et réductions dans les listes. Les autres bonus sont à saisir.';
+                calculate.disabled = false;
+            } catch (error) {
+                if (controller === request) state.textContent = request.signal.aborted ?
+                    'Délai de lecture dépassé. Réessaie.' : error.message;
+            } finally {
+                window.clearTimeout(timeout);
+                if (controller === request) {
+                    controller = null;
+                    read.disabled = false;
+                }
+            }
+        });
+
+        function line(title, detail) {
+            const box = document.createElement('div');
+            box.className = 'plan-line';
+            const heading = document.createElement('strong');
+            heading.textContent = title;
+            box.append(heading, detail);
+            result.appendChild(box);
+        }
+
+        function showBest() {
+            result.replaceChildren();
+            const current = hidePlanet(document);
+            if (!current || current.id !== planet.id || current.player !== planet.player) {
+                throw new Error('La planète a changé. Relis les données.');
+            }
+            const stock = stocks.map(input => parseBuildingBudget(input.value));
+            if (!validStock(stock)) throw new Error('Indique les trois stocks en millions (jusqu’à 6 décimales).');
+            const weights = many('.hide-weight').map(input => {
+                if (!/^[1-9]\d{0,2}$/.test(input.value)) throw new Error('Poids entiers entre 1 et 999.');
+                return BigInt(input.value);
+            });
+            const selected = fields.filter(f => f.category.checked && f.toggle.checked).map(f => {
+                const level = planNatural(f.level.value.trim());
+                const raw = f.discount.value.trim().replace(',', '.');
+                if (level == null || level > 150 || !/^\d{1,2}(?:\.\d{1,2})?$/.test(raw) || Number(raw) > 99) {
+                    throw new Error('Niveau ou réduction invalide : ' + f.item.name);
+                }
+                return { ...f.item, level, rate: Math.round(Number(raw) * 100) };
+            });
+            if (!selected.length) throw new Error('Coche au moins une catégorie et une amélioration disponible.');
+            const best = optimizeHiding(selected, stock, Number(one('.hide-limit').value), weights);
+            if (!best.choices.length) throw new Error('Aucun lot sélectionné ne rentre dans les trois stocks.');
+            const percent = Number(best.score * 10000n / best.stockScore) / 100;
+            line('Valeur engagée · ' + percent.toLocaleString('fr-FR') + ' %',
+                number.format(best.score) + ' points · poids ' + weights.join(' / ') + '\n' + format(best.cost));
+            for (const item of best.choices) {
+                line(HIDE_CATEGORIES[item.category] + ' · ' + item.name + ' · ' + item.level + ' → ' +
+                    (item.level + item.steps) + ' (+' + item.steps + ')',
+                    format(item.cost) + (item.rate ? '\nRéduction : ' + item.rate / 100 + ' %' : ''));
+            }
+            line('Reste sur la planète', format(best.remaining));
+            result.scrollIntoView?.({ block: 'nearest' });
+        }
+        panel.addEventListener('input', () => {
+            result.replaceChildren();
+            for (const category of categories) {
+                const section = list.querySelector('[data-category="' + category.value + '"]');
+                if (section) section.hidden = !category.checked;
+            }
+        });
+        calculate.addEventListener('click', () => {
+            try { showBest(); } catch (error) { result.textContent = error.message; }
+        });
+        one('.hide-close').addEventListener('click', close);
+        return { open, close };
     }
 
     function planCoordinates(value) {
