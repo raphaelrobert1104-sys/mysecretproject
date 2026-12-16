@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.26.0
+// @version      6.26.1
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.26.0';
+    const SCRIPT_VERSION = '6.26.1';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -7263,6 +7263,7 @@
                     updateRun(runId, {
                         phase: 'expedition-v2-expeditions',
                         expeditionV2LaunchCount: count,
+                        expeditionVerifiedSlots: result.slots,
                         expeditionReceipt: null,
                         message: 'Expédition V2 — ' + count + ' envoi(s) confirmé(s).',
                     });
@@ -7271,7 +7272,8 @@
                 }
 
                 if (run.phase === 'expedition-v2-expeditions') {
-                    if (hasExpeditionV2StopText() || expeditionSlotsNow()?.remaining === 0) {
+                    if (hasExpeditionV2StopText() || run.expeditionVerifiedSlots?.remaining === 0 ||
+                        expeditionSlotsNow()?.remaining === 0) {
                         await completeExpeditionV2(runId);
                         return;
                     }
@@ -7306,10 +7308,21 @@
                         continue;
                     }
 
+                    // Galaxie n'affiche parfois que les slots de flotte. Garder le dernier
+                    // compteur confirmé pour ne pas relire Flotte deux fois entre deux clics.
+                    let baseline = run.expeditionVerifiedSlots || expeditionSlotsNow();
+                    if (!baseline || (launchCount > 0 && !run.expeditionVerifiedSlots)) {
+                        updateRun(runId, { message: 'Expédition V2 — lecture des créneaux sur Flotte…' });
+                        refreshUi();
+                        baseline = await readExpeditionFleetPage() || baseline;
+                        if (!getActiveRun(runId)) return;
+                        if (baseline?.remaining === 0) {
+                            await completeExpeditionV2(runId);
+                            return;
+                        }
+                    }
                     updateRun(runId, {
-                        message:
-                            `Expédition V2 — étape 4/4 : clic d’envoi de l’expédition ` +
-                            `${launchCount + 1}…`,
+                        message: `Expédition V2 — étape 4/4 : clic d’envoi de l’expédition ${launchCount + 1}…`,
                     });
                     refreshUi();
                     const expeditionButton = await waitForElement(EXPEDITION_V2_BUTTON_SELECTOR, {
@@ -7326,6 +7339,8 @@
                         throw new Error('Expédition V2 : le modèle actif a changé. Aucun nouvel envoi.');
                     }
                     const before = expeditionSnapshot();
+                    before.galaxyHasExpeditionSlots = Boolean(before.slots);
+                    if (baseline && (!before.slots || before.slots.used < baseline.used)) before.slots = baseline;
                     if (before.slots?.remaining === 0) {
                         await completeExpeditionV2(runId);
                         return;
@@ -7339,7 +7354,7 @@
                         expeditionV2PendingDelayMs: 0,
                         expeditionV2PendingDelayLabel: '',
                         expeditionV2PendingDelayPosition: '',
-                        message: 'Expédition V2 — envoi demandé, confirmation en attente…',
+                        message: `Expédition V2 — envoi n° ${launchCount + 1}, confirmation en attente…`,
                     });
                     refreshUi();
                     expeditionButton.click();
@@ -11593,14 +11608,44 @@
         throw new Error('Option « ' + model.name + ' » introuvable dans le menu de flotte.');
     }
 
-    function expeditionSlotsNow() {
-        const slot = document.querySelector('#slots [data-tooltip-title*="expédition" i]') ||
-            document.querySelector(EXPEDITION_SLOTS_SELECTOR);
+    function expeditionSlotsNow(doc = document) {
+        const slot = doc.querySelector('#slots [data-tooltip-title*="expédition" i]') ||
+            doc.querySelector(EXPEDITION_SLOTS_SELECTOR);
         const text = String(slot?.innerText || slot?.textContent || '');
         if (!/expédition/i.test(text + ' ' + (slot?.getAttribute?.('data-tooltip-title') || ''))) return null;
         const match = text.match(/(\d+)\s*\/\s*(\d+)/);
         if (!match || Number(match[2]) < 1 || Number(match[1]) > Number(match[2])) return null;
         return { used: Number(match[1]), maximum: Number(match[2]), remaining: Number(match[2]) - Number(match[1]) };
+    }
+
+    async function readExpeditionFleetPage(timeoutMs = 3000) {
+        const player = planMeta('player-id');
+        const planet = planMeta('planet-id');
+        if (!player || !planet || timeoutMs <= 0) return null;
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+        let doc;
+        try {
+            // Lecture seule, sans changement de planète ni navigation dans l'onglet.
+            const url = new URL('/game/index.php?page=ingame&component=fleetdispatch', window.location.origin);
+            const response = await fetch(url.href, {
+                mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+            });
+            if (!response.ok) return null;
+            doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        } catch {
+            return null;
+        } finally {
+            window.clearTimeout(timer);
+        }
+        const remotePlayer = doc.querySelector('meta[name="ogame-player-id"]')?.content;
+        const remotePlanet = doc.querySelector('meta[name="ogame-planet-id"]')?.content;
+        if (!remotePlayer || !remotePlanet) return null;
+        if (remotePlayer !== player || remotePlanet !== planet ||
+            planMeta('player-id') !== player || planMeta('planet-id') !== planet) {
+            throw new Error('Expédition V2 : compte ou planète modifiés. Vérifiez le départ.');
+        }
+        return expeditionSlotsNow(doc);
     }
 
     function expeditionSnapshot() {
@@ -11620,6 +11665,10 @@
         const before = run.expeditionReceipt;
         let previous = before?.messages || [];
         let fleetAcknowledged = false;
+        let checks = 0;
+        let verified = null;
+        const increased = slots => before.slots && slots?.maximum === before.slots.maximum &&
+            slots.used === before.slots.used + 1;
         while (before && getActiveRun(run.runId)) {
             if (hasExpeditionV2StopText()) return 'limit';
             const now = expeditionSnapshot();
@@ -11628,20 +11677,34 @@
             if (fresh.some(msg => /impossible|insuffisant|aucun (?:slot|vaisseau)|pas assez|échec|erreur|refusé/i.test(msg))) {
                 throw new Error('Expédition V2 : envoi refusé par OGame. Vérifiez la flotte et les ressources.');
             }
-            if (fresh.some(msg => /expédition (?:a (?:bien )?été |est )?(?:lancée|envoyée|en route)/iu.test(msg))) return 'sent';
-            if (before.slots && now.slots?.maximum === before.slots.maximum &&
-                now.slots.used === before.slots.used + 1) return 'sent';
+            if (increased(now.slots)) return { slots: now.slots };
+            if (increased(verified)) return { slots: verified };
+            if (fresh.some(msg => /expédition (?:a (?:bien )?été |est )?(?:lancée|envoyée|en route)/iu.test(msg))) {
+                return { slots: null };
+            }
             // Un slot de flotte générique peut aussi être pris par une autre mission.
             if (fresh.some(msg => FLEET_SENT_MESSAGE.test(msg))) fleetAcknowledged = true;
-            if (!before.slots && fleetAcknowledged && Number.isInteger(before.fleetUsed) &&
+            if ((!before.slots || before.galaxyHasExpeditionSlots === false) &&
+                fleetAcknowledged && Number.isInteger(before.fleetUsed) &&
                 now.fleetUsed === before.fleetUsed + 1) {
-                return 'sent';
+                return { slots: null };
             }
             if (!Number.isFinite(before.deadline) || Date.now() >= before.deadline) break;
+            // Une notification peut être brève ou identique à la précédente. Si Galaxie
+            // reste muette, relire le compteur dédié, sans jamais rejouer l'envoi.
+            const elapsed = Date.now() - (before.deadline - ELEMENT_TIMEOUT_MS);
+            if (before.slots && checks < 2 && elapsed >= (checks ? 3500 : 900)) {
+                checks++;
+                verified = await readExpeditionFleetPage(Math.min(2500, before.deadline - Date.now()));
+                continue;
+            }
             await delay(150);
         }
         if (!getActiveRun(run.runId)) return null;
-        throw new Error('Expédition V2 : envoi non confirmé. Vérifiez les mouvements de flotte avant de relancer.');
+        const detail = !before?.slots ? 'Compteur d’expéditions introuvable.' :
+            !verified ? 'Confirmation Flotte indisponible.' :
+                `Créneaux : ${before.slots.used} → ${verified.used}/${verified.maximum}.`;
+        throw new Error(`Expédition V2 : envoi non confirmé. ${detail} Vérifiez les mouvements avant de relancer.`);
     }
 
     async function readExpeditionSlots(timeoutMs) {

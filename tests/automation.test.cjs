@@ -80,6 +80,9 @@ function harness(profileId, phase, extra = {}) {
         },
         NodeFilter: { SHOW_TEXT: 4 },
         AbortController,
+        DOMParser: class {
+            parseFromString(html, type) { return h.parseDocument(html, type); }
+        },
         fetch: (...args) => h.fetch(...args),
         unsafeWindow: {},
         URL, Date: class extends Date { static now() { return h.now; } },
@@ -824,6 +827,91 @@ test('Expédition V2 checks the live model and confirms each send only after slo
     assert.deepEqual(attempts, [['42', 0, 'expedition-v2-await-send'], ['42', 1, 'expedition-v2-await-send']]);
     assert.equal(h.run.expeditionV2LaunchCount, 2);
     assert.equal(h.run.expeditionAttempts, 2);
+});
+
+function galaxyWithFleetCounter(used, maximum = 11) {
+    const h = expeditionPage('expedition-v2-expeditions');
+    h.used = node('12');
+    const query = h.query;
+    const meta = { 'meta[name="ogame-player-id"]': '123', 'meta[name="ogame-planet-id"]': '456' };
+    h.query = selector => meta[selector] ? { content: meta[selector] } : query(selector);
+    h.window.setTimeout = () => 1;
+    h.requests = [];
+    h.fetch = async (link, options) => {
+        h.requests.push([link, options]);
+        return { ok: true, text: async () => String(used + h.clicks.length) };
+    };
+    h.parseDocument = count => ({
+        querySelector: selector => selector === '#slots > div:nth-child(2) > span'
+            ? node('Expéditions : ' + count + '/' + maximum)
+            : meta[selector] ? { content: meta[selector] } : null,
+    });
+    h.onClick = () => { h.used = node(String(12 + h.clicks.length)); };
+    return h;
+}
+
+test('Expédition V2: Galaxy shows only total slots; read fleet slots until the last expedition', async () => {
+    const h = galaxyWithFleetCounter(8);
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.equal(h.run.expeditionV2LaunchCount, 3);
+    assert.equal(h.clicks.length, 3);
+    assert.equal(h.requests.length, 4);
+    for (const [link, options] of h.requests) {
+        assert.equal(link, 'https://example.test/game/index.php?page=ingame&component=fleetdispatch');
+        assert.equal(options.method || 'GET', 'GET');
+        assert.equal(options.cache, 'no-store');
+    }
+    assert.deepEqual(h.navigations, []);
+});
+
+test('Expédition V2: no click when fleet slots are already full or the check was cancelled', async () => {
+    for (const cancel of [false, true]) {
+        const h = galaxyWithFleetCounter(cancel ? 4 : 11);
+        if (cancel) h.fetch = async () => { await h.api.stopAutomation('Annulé'); return { ok: false }; };
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.equal(h.clicks.length, 0);
+        assert.equal(h.run.status, cancel ? 'stopped' : 'completed');
+    }
+});
+
+test('Expédition V2: a frozen Galaxy expedition counter must not mask confirmed fleet dispatches', async () => {
+    const h = galaxyWithFleetCounter(9);
+    h.slots = node('Expéditions : 9/11');
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.equal(h.clicks.length, 2);
+    assert.equal(h.run.expeditionV2LaunchCount, 2);
+});
+
+test('Expédition V2 retries only the read when Flotte updates late, never the send', async () => {
+    for (const success of [true, false]) {
+        const h = galaxyWithFleetCounter(10);
+        h.fetch = async link => {
+            h.requests.push(link);
+            return { ok: true, text: async () => success && h.requests.length === 3 ? '11' : '10' };
+        };
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.equal(h.requests.length, 3);
+        assert.equal(h.run.status, success ? 'completed' : 'error');
+        assert.equal(h.run.expeditionV2LaunchCount, success ? 1 : 0);
+        assert.equal(h.clicks.length, 1);
+    }
+});
+
+test('Expédition V2 rejects a different planet even when its slot count would confirm the click', async () => {
+    const h = galaxyWithFleetCounter(8);
+    const parse = h.parseDocument;
+    h.parseDocument = count => {
+        const doc = parse(count);
+        return { querySelector: selector => h.clicks.length && selector.includes('planet-id')
+            ? { content: '789' } : doc.querySelector(selector) };
+    };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'error');
+    assert.match(h.run.message, /planète modifiés/);
+    assert.equal(h.run.expeditionV2LaunchCount, 0);
+    assert.equal(h.clicks.length, 1);
 });
 
 test('Expédition V2 stops before sending if the displayed label hides an incorrect selection', async () => {
