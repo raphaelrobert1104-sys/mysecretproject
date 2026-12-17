@@ -892,11 +892,92 @@ test('Expédition V2 retries only the read when Flotte updates late, never the s
             return { ok: true, text: async () => success && h.requests.length === 3 ? '11' : '10' };
         };
         await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.requests.length, 3);
+        assert.equal(h.requests.length, success ? 3 : 4);
         assert.equal(h.run.status, success ? 'completed' : 'error');
         assert.equal(h.run.expeditionV2LaunchCount, success ? 1 : 0);
         assert.equal(h.clicks.length, 1);
     }
+});
+
+test('Expédition V2 catches a slot that appears five seconds after the click', async () => {
+    const h = galaxyWithFleetCounter(10);
+    let clickedAt;
+    h.onClick = () => { clickedAt = h.now; };
+    h.fetch = async () => {
+        const used = h.now - clickedAt >= 5000 ? '11' : '10';
+        return { ok: true, text: async () => used };
+    };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.equal(h.run.expeditionV2LaunchCount, 1);
+    assert.equal(h.clicks.length, 1);
+    assert.ok(h.now - clickedAt <= 7000);
+});
+
+test('Expédition V2 still sees a short limit notification during a slow fleet read', async () => {
+    const h = galaxyWithFleetCounter(8);
+    h.slots = node('Expéditions : 8/11');
+    h.fetch = async () => {
+        h.document.body = node('Trop d’expéditions simultanées');
+        await new Promise(resolve => setImmediate(resolve));
+        h.document.body = node();
+        return { ok: false };
+    };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.equal(h.run.expeditionV2LaunchCount, 0);
+    assert.equal(h.clicks.length, 1);
+});
+
+test('Expédition V2 recovers from a failed initial read before sending', async () => {
+    const h = galaxyWithFleetCounter(9);
+    const fetch = h.fetch;
+    let first = true;
+    h.fetch = async (...args) => {
+        if (first) { first = false; throw new Error('network'); }
+        return fetch(...args);
+    };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.equal(h.clicks.length, 2);
+    assert.equal(h.run.expeditionV2LaunchCount, 2);
+});
+
+test('Expédition V2 restores a cleared template but never replaces a different selection', async () => {
+    for (const next of ['0', '9']) {
+        const h = expeditionPage('expedition-v2-expeditions');
+        const sent = [];
+        h.slots = node('Expéditions : 6/8');
+        h.onClick = selector => {
+            if (!selector.includes('sendExpedition')) return;
+            sent.push(h.select.value);
+            h.select.value = next;
+            h.slots = node('Expéditions : ' + (6 + sent.length) + '/8');
+        };
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.equal(h.run.status, next === '0' ? 'completed' : 'error', h.run.message);
+        assert.deepEqual(sent, next === '0' ? ['42', '42'] : ['42']);
+        assert.equal(h.select.value, next);
+    }
+});
+
+test('Expédition V2 attempts to restore a cleared template just once per confirmed departure', async () => {
+    const h = expeditionPage('expedition-v2-expeditions');
+    h.slots = node('Expéditions : 6/8');
+    h.onClick = selector => {
+        if (!selector.includes('sendExpedition')) return;
+        h.slots = node('Expéditions : 7/8');
+        h.select.value = '0';
+    };
+    h.onDelay = () => {
+        if (h.run.expeditionV2LaunchCount && h.run.phase === 'expedition-v2-expeditions') {
+            h.select.value = '0';
+        }
+    };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'error');
+    assert.equal(h.clicks.filter(s => s.includes('sendExpedition')).length, 1);
+    assert.equal(h.clicks.filter(s => s.includes('galaxyExpeditionFleetTemplateContainer')).length, 1);
 });
 
 test('Expédition V2 rejects a different planet even when its slot count would confirm the click', async () => {

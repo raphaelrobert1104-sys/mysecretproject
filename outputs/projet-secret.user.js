@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.26.1
+// @version      6.26.2
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.26.1';
+    const SCRIPT_VERSION = '6.26.2';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -7308,6 +7308,21 @@
                         continue;
                     }
 
+                    // Si le jeu est revenu sur « - », le bouton d'envoi peut déjà être masqué.
+                    // Repasser une seule fois par le menu, jamais sur un autre modèle choisi.
+                    if (launchCount > 0 && run.expeditionRestoredAfter !== launchCount &&
+                        isExpeditionTemplateCleared()) {
+                        updateRun(runId, {
+                            phase: 'expedition-v2-open-template',
+                            expeditionTemplate: run.expeditionActiveModel,
+                            expeditionRestoredAfter: launchCount,
+                            expeditionV2LaunchDelayReady: false,
+                            message: 'Expédition V2 — modèle réinitialisé, nouvelle sélection…',
+                        });
+                        refreshUi();
+                        continue;
+                    }
+
                     // Galaxie n'affiche parfois que les slots de flotte. Garder le dernier
                     // compteur confirmé pour ne pas relire Flotte deux fois entre deux clics.
                     let baseline = run.expeditionVerifiedSlots || expeditionSlotsNow();
@@ -7316,6 +7331,13 @@
                         refreshUi();
                         baseline = await readExpeditionFleetPage() || baseline;
                         if (!getActiveRun(runId)) return;
+                        if (!baseline && planMeta('player-id') && planMeta('planet-id')) {
+                            // Sans valeur de départ, une lecture après le clic ne prouve rien.
+                            await delay(300);
+                            if (!getActiveRun(runId)) return;
+                            baseline = expeditionSlotsNow() || await readExpeditionFleetPage();
+                            if (!getActiveRun(runId)) return;
+                        }
                         if (baseline?.remaining === 0) {
                             await completeExpeditionV2(runId);
                             return;
@@ -11562,6 +11584,15 @@
         });
     }
 
+    function isExpeditionTemplateCleared() {
+        const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
+        const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
+        if (!select && !trigger) return false;
+        if (select && select.value !== '0') return false;
+        return !trigger || (trigger.getAttribute('data-value') === '0' &&
+            templateName(trigger.textContent) === '-');
+    }
+
     function isExpeditionTemplateSelected(model) {
         if (!model) return false;
         const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
@@ -11665,7 +11696,9 @@
         const before = run.expeditionReceipt;
         let previous = before?.messages || [];
         let fleetAcknowledged = false;
+        const checkTimes = [900, 3500, 5550];
         let checks = 0;
+        let reading = null;
         let verified = null;
         const increased = slots => before.slots && slots?.maximum === before.slots.maximum &&
             slots.used === before.slots.used + 1;
@@ -11693,18 +11726,26 @@
             // Une notification peut être brève ou identique à la précédente. Si Galaxie
             // reste muette, relire le compteur dédié, sans jamais rejouer l'envoi.
             const elapsed = Date.now() - (before.deadline - ELEMENT_TIMEOUT_MS);
-            if (before.slots && checks < 2 && elapsed >= (checks ? 3500 : 900)) {
+            if (!reading && before.slots && checks < checkTimes.length && elapsed >= checkTimes[checks]) {
                 checks++;
-                verified = await readExpeditionFleetPage(Math.min(2500, before.deadline - Date.now()));
-                continue;
+                // Continuer à lire Galaxie pendant la requête : une alerte peut disparaître
+                // avant le retour de Flotte. Ne jamais lancer deux lectures simultanées.
+                reading = readExpeditionFleetPage(Math.min(2000, before.deadline - Date.now()))
+                    .then(slots => ({ slots }), error => ({ error }));
             }
-            await delay(150);
+            const tick = delay(Math.min(150, Math.max(1, before.deadline - Date.now())));
+            const response = await (reading ? Promise.race([reading, tick]) : tick);
+            if (response) {
+                reading = null;
+                if (response.error) throw response.error;
+                verified = response.slots || verified;
+            }
         }
         if (!getActiveRun(run.runId)) return null;
         const detail = !before?.slots ? 'Compteur d’expéditions introuvable.' :
             !verified ? 'Confirmation Flotte indisponible.' :
                 `Créneaux : ${before.slots.used} → ${verified.used}/${verified.maximum}.`;
-        throw new Error(`Expédition V2 : envoi non confirmé. ${detail} Vérifiez les mouvements avant de relancer.`);
+        throw new Error(`Expédition V2 : envoi non confirmé (n° ${run.expeditionAttempts}). ${detail} Vérifiez les mouvements avant de relancer.`);
     }
 
     async function readExpeditionSlots(timeoutMs) {
