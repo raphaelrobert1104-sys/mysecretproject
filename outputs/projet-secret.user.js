@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.26.2
+// @version      6.26.3
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.26.2';
+    const SCRIPT_VERSION = '6.26.3';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -7076,6 +7076,8 @@
     }
 
     async function resumeExpeditionV2Automation(runId) {
+        // Ne jamais enregistrer de nœuds DOM dans Tampermonkey.
+        let noticeNodes = null;
         try {
             let run = getActiveRun(runId);
             if (!run || run.profileId !== 9) return;
@@ -7253,7 +7255,8 @@
                 }
 
                 if (run.phase === 'expedition-v2-await-send') {
-                    const result = await waitForExpeditionReceipt(run);
+                    const result = await waitForExpeditionReceipt(run, noticeNodes);
+                    noticeNodes = null;
                     if (!result || !getActiveRun(runId)) return;
                     if (result === 'limit') {
                         await completeExpeditionV2(runId);
@@ -7325,8 +7328,10 @@
 
                     // Galaxie n'affiche parfois que les slots de flotte. Garder le dernier
                     // compteur confirmé pour ne pas relire Flotte deux fois entre deux clics.
-                    let baseline = run.expeditionVerifiedSlots || expeditionSlotsNow();
-                    if (!baseline || (launchCount > 0 && !run.expeditionVerifiedSlots)) {
+                    const liveSlots = expeditionSlotsNow();
+                    let baseline = run.expeditionVerifiedSlots || liveSlots;
+                    if (!baseline || (launchCount > 0 && !run.expeditionVerifiedSlots) ||
+                        (liveSlots && liveSlots.used < baseline.used)) {
                         updateRun(runId, { message: 'Expédition V2 — lecture des créneaux sur Flotte…' });
                         refreshUi();
                         baseline = await readExpeditionFleetPage() || baseline;
@@ -7343,6 +7348,9 @@
                             return;
                         }
                     }
+                    const route = expeditionRoute();
+                    const departures = route && await readExpeditionDepartures(route, 1500);
+                    if (!getActiveRun(runId)) return;
                     updateRun(runId, {
                         message: `Expédition V2 — étape 4/4 : clic d’envoi de l’expédition ${launchCount + 1}…`,
                     });
@@ -7360,7 +7368,12 @@
                     if (!isExpeditionTemplateSelected(run.expeditionActiveModel)) {
                         throw new Error('Expédition V2 : le modèle actif a changé. Aucun nouvel envoi.');
                     }
-                    const before = expeditionSnapshot();
+                    if (route && route !== expeditionRoute()) {
+                        throw new Error('Expédition V2 : départ ou destination modifiés avant le clic.');
+                    }
+                    noticeNodes = new Map();
+                    const before = expeditionSnapshot(noticeNodes);
+                    if (departures) before.departures = { route, ids: departures };
                     before.galaxyHasExpeditionSlots = Boolean(before.slots);
                     if (baseline && (!before.slots || before.slots.used < baseline.used)) before.slots = baseline;
                     if (before.slots?.remaining === 0) {
@@ -11649,7 +11662,7 @@
         return { used: Number(match[1]), maximum: Number(match[2]), remaining: Number(match[2]) - Number(match[1]) };
     }
 
-    async function readExpeditionFleetPage(timeoutMs = 3000) {
+    async function readExpeditionDocument(events, timeoutMs) {
         const player = planMeta('player-id');
         const planet = planMeta('planet-id');
         if (!player || !planet || timeoutMs <= 0) return null;
@@ -11658,7 +11671,9 @@
         let doc;
         try {
             // Lecture seule, sans changement de planète ni navigation dans l'onglet.
-            const url = new URL('/game/index.php?page=ingame&component=fleetdispatch', window.location.origin);
+            const url = new URL(events
+                ? '/game/index.php?page=componentOnly&component=eventList&ajax=1'
+                : '/game/index.php?page=ingame&component=fleetdispatch', window.location.origin);
             const response = await fetch(url.href, {
                 mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
             });
@@ -11671,15 +11686,46 @@
         }
         const remotePlayer = doc.querySelector('meta[name="ogame-player-id"]')?.content;
         const remotePlanet = doc.querySelector('meta[name="ogame-planet-id"]')?.content;
-        if (!remotePlayer || !remotePlanet) return null;
-        if (remotePlayer !== player || remotePlanet !== planet ||
+        // La liste d'événements est un fragment sans les balises meta de Flotte.
+        if (!events && (!remotePlayer || !remotePlanet)) return null;
+        if ((remotePlayer && remotePlayer !== player) || (remotePlanet && remotePlanet !== planet) ||
             planMeta('player-id') !== player || planMeta('planet-id') !== planet) {
             throw new Error('Expédition V2 : compte ou planète modifiés. Vérifiez le départ.');
         }
-        return expeditionSlotsNow(doc);
+        return doc;
     }
 
-    function expeditionSnapshot() {
+    async function readExpeditionFleetPage(timeoutMs = 3000) {
+        const doc = await readExpeditionDocument(false, timeoutMs);
+        return doc && expeditionSlotsNow(doc);
+    }
+
+    function expeditionRoute() {
+        const origin = planCoordinates(planMeta('planet-coordinates'));
+        const galaxy = document.querySelector('#galaxy_input, #galaxyHeader input[name="galaxy"]')?.value;
+        const system = document.querySelector('#system_input, #galaxyHeader input[name="system"]')?.value;
+        const target = planCoordinates([galaxy, system, 16].join(':'));
+        return origin && target ? origin + '>' + target : null;
+    }
+
+    async function readExpeditionDepartures(route, timeoutMs) {
+        const doc = await readExpeditionDocument(true, timeoutMs);
+        if (!doc || route !== expeditionRoute()) return null;
+        const rows = doc.querySelectorAll('.eventFleet');
+        if (!rows.length && !doc.querySelector('#eventTable')) return null;
+        const ids = new Set();
+        for (const row of rows) {
+            if (row.getAttribute('data-mission-type') !== '15' ||
+                row.getAttribute('data-return-flight') !== 'false') continue;
+            const origin = planCoordinates(row.querySelector('.coordsOrigin')?.textContent);
+            const target = planCoordinates(row.querySelector('.destCoords')?.textContent);
+            if (!origin || !target || !/^eventRow-\d+$/.test(row.id)) return null;
+            if (origin + '>' + target === route) ids.add(row.id);
+        }
+        return [...ids];
+    }
+
+    function expeditionSnapshot(noticeNodes, replacements) {
         const slots = expeditionSlotsNow();
         const total = document.querySelector(LIFEFORM_SLOT_USED_SELECTOR);
         const value = String(total?.innerText || total?.textContent || '').trim();
@@ -11688,11 +11734,40 @@
             '#galaxyContent .success, #galaxyContent .error, #fleetstatus, #galaxyMessages, #galaxy_messages, ' +
             '#notifyContent, #notification, .ui-dialog-content, .message.success, .message.error, [role="alert"], [role="status"]'
         ) || [];
-        const messages = [...notices].filter(isElementVisible).map(el => templateName(el.innerText)).filter(Boolean);
+        const messages = [];
+        for (const el of notices) {
+            const visible = isElementVisible(el);
+            const message = templateName(visible ? el.innerText : el.textContent);
+            if (!message) continue;
+            if (visible) messages.push(message);
+            if (!noticeNodes || (replacements && !visible)) continue;
+            const content = el.firstChild?.nodeType === 3 ? el.firstChild : el;
+            const previous = noticeNodes.get(el);
+            if (replacements && (previous?.message !== message || previous.content !== content)) {
+                replacements.push(message);
+            }
+            noticeNodes.set(el, { message, content });
+        }
         return { slots, fleetUsed, messages };
     }
 
-    async function waitForExpeditionReceipt(run) {
+    async function checkExpeditionProgress(run, increased, check) {
+        const before = run.expeditionReceipt;
+        const remaining = () => Math.min(1800, before.deadline - Date.now());
+        const slots = before.slots ? await readExpeditionFleetPage(remaining()) : null;
+        // Une expédition peut rentrer pendant que la suivante part : le total reste
+        // identique. Seul un nouveau trajet aller de la même origine vers la même
+        // position 16 peut alors confirmer le clic en l'absence de notification.
+        if (!increased(slots) && before.departures && check <= 2 && remaining() > 0 &&
+            getActiveRun(run.runId)?.expeditionReceipt?.deadline === before.deadline) {
+            const { route, ids } = before.departures;
+            const current = await readExpeditionDepartures(route, remaining());
+            if (current?.filter(id => !ids.includes(id)).length === 1) return { departed: true };
+        }
+        return { slots };
+    }
+
+    async function waitForExpeditionReceipt(run, noticeNodes) {
         const before = run.expeditionReceipt;
         let previous = before?.messages || [];
         let fleetAcknowledged = false;
@@ -11704,8 +11779,11 @@
             slots.used === before.slots.used + 1;
         while (before && getActiveRun(run.runId)) {
             if (hasExpeditionV2StopText()) return 'limit';
-            const now = expeditionSnapshot();
-            const fresh = now.messages.filter(msg => !previous.includes(msg));
+            const fresh = [];
+            const now = expeditionSnapshot(noticeNodes, fresh);
+            // Après rechargement, les nœuds sont tous nouveaux : comparer uniquement
+            // le texte au dernier état enregistré, sans valider un ancien message.
+            if (!noticeNodes) fresh.push(...now.messages.filter(msg => !previous.includes(msg)));
             previous = now.messages;
             if (fresh.some(msg => /impossible|insuffisant|aucun (?:slot|vaisseau)|pas assez|échec|erreur|refusé/i.test(msg))) {
                 throw new Error('Expédition V2 : envoi refusé par OGame. Vérifiez la flotte et les ressources.');
@@ -11726,12 +11804,13 @@
             // Une notification peut être brève ou identique à la précédente. Si Galaxie
             // reste muette, relire le compteur dédié, sans jamais rejouer l'envoi.
             const elapsed = Date.now() - (before.deadline - ELEMENT_TIMEOUT_MS);
-            if (!reading && before.slots && checks < checkTimes.length && elapsed >= checkTimes[checks]) {
+            if (!reading && (before.slots || before.departures) &&
+                checks < checkTimes.length && elapsed >= checkTimes[checks]) {
                 checks++;
                 // Continuer à lire Galaxie pendant la requête : une alerte peut disparaître
                 // avant le retour de Flotte. Ne jamais lancer deux lectures simultanées.
-                reading = readExpeditionFleetPage(Math.min(2000, before.deadline - Date.now()))
-                    .then(slots => ({ slots }), error => ({ error }));
+                reading = checkExpeditionProgress(run, increased, checks)
+                    .catch(error => ({ error }));
             }
             const tick = delay(Math.min(150, Math.max(1, before.deadline - Date.now())));
             const response = await (reading ? Promise.race([reading, tick]) : tick);
@@ -11739,6 +11818,7 @@
                 reading = null;
                 if (response.error) throw response.error;
                 verified = response.slots || verified;
+                if (response.departed) return { slots: null };
             }
         }
         if (!getActiveRun(run.runId)) return null;

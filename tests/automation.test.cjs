@@ -850,6 +850,64 @@ function galaxyWithFleetCounter(used, maximum = 11) {
     return h;
 }
 
+function eventFleet(id, { origin = '6:109:15', target = '6:110:16', returning = false, mission = 15 } = {}) {
+    return {
+        id: 'eventRow-' + id,
+        getAttribute(key) { return { 'data-mission-type': String(mission), 'data-return-flight': String(returning) }[key]; },
+        querySelector(key) { return node('[' + (key === '.coordsOrigin' ? origin : target) + ']'); },
+    };
+}
+
+function withExpeditionEvents(h, count, events) {
+    const query = h.query, parse = h.parseDocument;
+    h.query = selector => {
+        if (selector === 'meta[name="ogame-planet-coordinates"]') return { content: '6:109:15' };
+        if (selector.startsWith('#galaxy_input')) return { value: '6' };
+        if (selector.startsWith('#system_input')) return { value: '110' };
+        return query(selector);
+    };
+    h.fetch = async (url, options) => {
+        h.requests.push([url, options]);
+        return { ok: true, text: async () => url.includes('component=eventList') ? 'events' : String(count()) };
+    };
+    h.parseDocument = html => html !== 'events' ? parse(html) : {
+        querySelector: selector => selector === '#eventTable' ? node() : null,
+        querySelectorAll: selector => selector === '.eventFleet' ? events() : [],
+    };
+}
+
+test('Expédition V2: a simultaneous return on click 1, 3, 5 or 6 does not interrupt the series', async () => {
+    for (const simultaneous of [1, 3, 5, 6]) {
+        const h = galaxyWithFleetCounter(3);
+        const count = () => 3 + h.clicks.length - Number(h.clicks.length >= simultaneous);
+        withExpeditionEvents(h, count, () => [
+            eventFleet(1, { returning: true }),
+            ...h.clicks.map((_, index) => eventFleet(10 + index)),
+        ]);
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.equal(h.run.status, 'completed', h.run.message);
+        assert.equal(h.run.expeditionV2LaunchCount, 9);
+        assert.equal(h.clicks.length, 9);
+        assert.ok(h.requests.every(([url, opts]) => new URL(url).origin === 'https://example.test' &&
+            (opts.method || 'GET') === 'GET' && opts.cache === 'no-store'));
+    }
+});
+
+test('Expédition V2: unchanged count plus an unrelated, old or ambiguous movement is not proof', async () => {
+    for (const rows of [
+        [eventFleet(1)], [eventFleet(2, { returning: true })], [eventFleet(2, { mission: 6 })],
+        [eventFleet(2, { origin: '6:109:14' })], [eventFleet(2, { target: '6:112:16' })],
+        [eventFleet(2), eventFleet(3)],
+    ]) {
+        const h = galaxyWithFleetCounter(3);
+        withExpeditionEvents(h, () => 3, () => h.clicks.length ? rows : [eventFleet(1)]);
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.match(h.run.message, /non confirmé/);
+        assert.equal(h.run.expeditionV2LaunchCount, 0);
+        assert.equal(h.clicks.length, 1);
+    }
+});
+
 test('Expédition V2: Galaxy shows only total slots; read fleet slots until the last expedition', async () => {
     const h = galaxyWithFleetCounter(8);
     await h.api.resumeExpeditionV2Automation('test');
@@ -1002,6 +1060,47 @@ test('Expédition V2 stops before sending if the displayed label hides an incorr
     await h.api.resumeExpeditionV2Automation('test');
     assert.equal(h.run.status, 'error');
     assert.deepEqual(h.clicks, []);
+});
+
+test('Expédition V2 recognizes identical successive notices in new, stacked or reused elements', async () => {
+    for (const mode of ['replace', 'stack', 'rewrite']) {
+        const h = expeditionPage('expedition-v2-expeditions');
+        const notice = () => ({ ...node('Expédition lancée'), firstChild: { nodeType: 3 } });
+        const messages = [notice()];
+        h.document.querySelectorAll = () => messages;
+        h.onClick = () => {
+            if (mode === 'replace') messages[0] = notice();
+            if (mode === 'stack') messages.push(notice());
+            if (mode === 'rewrite') messages[0].firstChild = { nodeType: 3 };
+        };
+        h.onDelay = () => {
+            if (h.run.expeditionV2LaunchCount === 3) h.slots = node('Expéditions : 8/8');
+        };
+        await h.api.resumeExpeditionV2Automation('test');
+        assert.equal(h.run.status, 'completed', mode + ': ' + h.run.message);
+        assert.equal(h.run.expeditionV2LaunchCount, 3);
+        assert.equal(h.clicks.length, 3);
+    }
+});
+
+test('Expédition V2 ignores the same old expedition notice after it reappears or the page reloads', async () => {
+    const h = expeditionPage('expedition-v2-expeditions');
+    let toast = node('Expédition lancée');
+    h.document.querySelectorAll = () => [toast];
+    let pending;
+    h.onClick = () => {
+        pending = structuredClone(h.run);
+        toast.style = { opacity: '0' };
+    };
+    h.onDelay = () => { toast.style = { opacity: '1' }; };
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.match(h.run.message, /non confirmé/);
+    h.storage.set(runKey, pending);
+    toast = node('Expédition lancée');
+    await h.api.resumeExpeditionV2Automation('test');
+    assert.equal(h.run.status, 'error');
+    assert.equal(h.run.expeditionV2LaunchCount, 0);
+    assert.equal(h.clicks.length, 1);
 });
 
 test('Expédition V2 stops on missing acknowledgement; no automatic resend after a reload', async () => {
