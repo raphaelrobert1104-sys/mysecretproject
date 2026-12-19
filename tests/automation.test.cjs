@@ -17,8 +17,7 @@ const code = source.replace('void boot().catch(showStartupError);', `
         optimizeHiding, hideLevelPrices, applyHideDiscounts, loadHideSnapshot, hideConflict,
         fcNumber, fcValidate, fcIdentity, fcFleetPage, fcCheckFlight, fcMission, fcWait, fcTrip,
         resumeExpeditionV2Automation, hasExpeditionV2StopText, readLifeformSlots,
-        readExpeditionTemplates, resolveExpeditionTemplate, isExpeditionTemplateSelected,
-        cacheExpeditionTemplates, expeditionKey, expeditionSnapshot, waitForPageExit,
+        expeditionKey, waitForPageExit,
         attachAttackReportControls,
         getGhostTargetMs, formatGhostDateTimeWithJapan, parseGhostReturnTimeMs,
         calculateGhostCoordinateSuggestion, startGhostAutomation, resumeGhostAutomation,
@@ -80,9 +79,6 @@ function harness(profileId, phase, extra = {}) {
         },
         NodeFilter: { SHOW_TEXT: 4 },
         AbortController,
-        DOMParser: class {
-            parseFromString(html, type) { return h.parseDocument(html, type); }
-        },
         fetch: (...args) => h.fetch(...args),
         unsafeWindow: {},
         URL, Date: class extends Date { static now() { return h.now; } },
@@ -154,22 +150,6 @@ test('a second reload cannot extend the saved deadline', async () => {
     h.run.updatedAt = h.now;
     await h.api.resumeRepatriationAutomation('test');
     assert.deepEqual(h.delays, [4000]);
-});
-
-test('Expédition V2 ignores a hidden old warning and stops on a visible warning', async () => {
-    const h = expeditionPage('expedition-v2-expeditions');
-    const msg = 'Trop d’expéditions simultanées';
-    h.document.body.textContent = msg;
-    assert.equal(h.api.hasExpeditionV2StopText(), false);
-    const toast = node(msg);
-    toast.style = { opacity: '0' };
-    h.document.body = node(msg, [toast]);
-    assert.equal(h.api.hasExpeditionV2StopText(), false);
-    h.onClick = () => { toast.style.opacity = '1'; };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.clicks.length, 1);
-    assert.equal(h.run.status, 'completed');
-    assert.equal(h.run.expeditionV2LaunchCount, 0);
 });
 
 test('Forme de vie makes no click if already full; stops after three stalled rounds', async () => {
@@ -760,384 +740,70 @@ test('Ghost displays the Japanese date on the following day and preserves settin
     assert.match(h.api.formatGhostDateTimeWithJapan(target), /31\/10\/2027 à 21:00 \(01\/11\/2027 à 05:00 au Japon\)/);
 });
 
-function expeditionPage(phase = 'expedition-v2-open-template') {
-    const model = { id: '42', name: 'EXPE 8H' };
-    const h = harness(9, phase, {
-        expeditionTemplate: model, expeditionActiveModel: model, expeditionV2LaunchCount: 0, expeditionAttempts: 0,
-    });
-    h.select = {
-        options: [ { value: '0', textContent: '-' }, { value: '9', textContent: 'EXPE' },
-            { value: '42', textContent: ' EXPE   8H ' }, { value: '22', textContent: 'EXPE 10H' } ],
-        value: phase === 'expedition-v2-open-template' ? '0' : model.id,
-        get selectedOptions() { return this.options.filter(entry => entry.value === this.value); },
-    };
-    h.trigger = {
-        ...node(),
-        get textContent() { return h.select.selectedOptions[0].textContent; },
-        getAttribute(name) { return name === 'rel' ? 'dropdown28' : h.select.value; },
-    };
-    h.query = selector => {
-        if (selector === '#expeditionFleetTemplateSelect') return h.select;
-        if (selector.startsWith('#galaxyExpeditionFleetTemplateContainer')) return h.trigger;
-        if (selector.startsWith('#slots [data-tooltip-title')) return h.slots;
-        if (selector === '#slots #slotUsed') return h.used;
-        return null;
-    };
-    h.document.getElementById = id => id === 'dropdown28' ? {
-        querySelectorAll: () => h.select.options.map(opt => ({
-            ...node(opt.textContent), getAttribute: () => opt.value, click() { h.select.value = opt.value; },
-        })),
-    } : null;
-    return h;
-}
-
-test('Expédition V2 discovers only non-placeholder models and resolves an exact name after ID changes', () => {
-    const h = expeditionPage();
-    const models = h.api.readExpeditionTemplates();
-    assert.deepEqual(Array.from(models, entry => entry.name), ['EXPE', 'EXPE 8H', 'EXPE 10H']);
-    assert.equal(h.api.resolveExpeditionTemplate(models, null).id, '9');
-    assert.equal(h.api.resolveExpeditionTemplate(models, { id: '9', name: 'EXPE 8H' }).id, '42');
-    assert.equal(h.api.resolveExpeditionTemplate(models, { id: '9', name: 'Deleted' }), null);
-    models.push({ id: '99', name: 'EXPE' });
-    assert.equal(h.api.resolveExpeditionTemplate(models, null), null);
-    assert.equal(h.api.resolveExpeditionTemplate(models, { name: 'EXPE', id: '99' }).id, '99');
-    assert.equal(h.api.cacheExpeditionTemplates(models), true);
-    assert.equal(h.api.cacheExpeditionTemplates(models), false);
-    h.api.saveConfig(9, { links: [url], expeditionTemplate: models[2] });
-    assert.equal(h.api.getStoredConfig(9).expeditionTemplate.name, 'EXPE 10H');
+test('Expédition V2 keeps the galaxy URL per universe and accepts the original storage key', () => {
+    const h = harness(9);
+    assert.equal(h.api.getStoredConfig(9).links[0], url);
+    const galaxy = url + '?page=ingame&component=galaxy';
+    h.storage.set(h.api.expeditionKey('config'), { links: [galaxy], expeditionTemplate: { id: '42' } });
+    assert.equal(h.api.getStoredConfig(9).links[0], galaxy);
+    h.api.saveConfig(9, { links: [galaxy] });
+    assert.equal(h.api.getStoredConfig(9).links[0], galaxy);
     h.window.location = new URL('https://other.test/game');
     assert.equal(h.api.getStoredConfig(9).links.length, 0);
-    assert.equal(h.storage.has(h.api.expeditionKey('models')), false);
 });
 
-test('Expédition V2 checks the live model and confirms each send only after slots increase', async () => {
-    const h = expeditionPage();
-    h.run.expeditionTemplate = { name: 'EXPE 8H', id: '151' };
-    h.slots = node('Expéditions : 6/8');
-    const attempts = [];
-    h.onClick = selector => {
-        if (!selector.includes('sendExpedition')) return;
-        attempts.push([h.select.value, h.run.expeditionV2LaunchCount, h.run.phase]);
-    };
-    h.onDelay = () => {
-        if (h.run.phase === 'expedition-v2-await-send') h.slots = node('Expéditions : ' + (6 + attempts.length) + '/8');
-    };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'completed', h.run.message);
-    assert.deepEqual(attempts, [['42', 0, 'expedition-v2-await-send'], ['42', 1, 'expedition-v2-await-send']]);
-    assert.equal(h.run.expeditionV2LaunchCount, 2);
-    assert.equal(h.run.expeditionAttempts, 2);
-});
-
-function galaxyWithFleetCounter(used, maximum = 11) {
-    const h = expeditionPage('expedition-v2-expeditions');
-    h.used = node('12');
-    const query = h.query;
-    const meta = { 'meta[name="ogame-player-id"]': '123', 'meta[name="ogame-planet-id"]': '456' };
-    h.query = selector => meta[selector] ? { content: meta[selector] } : query(selector);
-    h.window.setTimeout = () => 1;
-    h.requests = [];
-    h.fetch = async (link, options) => {
-        h.requests.push([link, options]);
-        return { ok: true, text: async () => String(used + h.clicks.length) };
-    };
-    h.parseDocument = count => ({
-        querySelector: selector => selector === '#slots > div:nth-child(2) > span'
-            ? node('Expéditions : ' + count + '/' + maximum)
-            : meta[selector] ? { content: meta[selector] } : null,
+test('Expédition V2 runs the original EXPE 151 sequence until the stop message without awaiting receipts', async () => {
+    const h = harness(9, 'expedition-v2-open-link', {
+        expeditionV2Direction: 'next', expeditionV2DirectionTarget: 2,
     });
-    h.onClick = () => { h.used = node(String(12 + h.clicks.length)); };
-    return h;
-}
-
-function eventFleet(id, { origin = '6:109:15', target = '6:110:16', returning = false, mission = 15 } = {}) {
-    return {
-        id: 'eventRow-' + id,
-        getAttribute(key) { return { 'data-mission-type': String(mission), 'data-return-flight': String(returning) }[key]; },
-        querySelector(key) { return node('[' + (key === '.coordsOrigin' ? origin : target) + ']'); },
+    let selected = '0';
+    const sends = [];
+    let requests = 0;
+    h.fetch = () => { requests++; };
+    h.query = selector => selector === '#expeditionFleetTemplateSelect' ? { value: selected } : null;
+    h.document.querySelectorAll = selector => {
+        assert.equal(selector, 'a[data-value="151"]');
+        return [node('EXPE 8H'), { ...node('EXPE'), click() { selected = '151'; } }];
     };
-}
-
-function withExpeditionEvents(h, count, events) {
-    const query = h.query, parse = h.parseDocument;
-    h.query = selector => {
-        if (selector === 'meta[name="ogame-planet-coordinates"]') return { content: '6:109:15' };
-        if (selector.startsWith('#galaxy_input')) return { value: '6' };
-        if (selector.startsWith('#system_input')) return { value: '110' };
-        return query(selector);
-    };
-    h.fetch = async (url, options) => {
-        h.requests.push([url, options]);
-        return { ok: true, text: async () => url.includes('component=eventList') ? 'events' : String(count()) };
-    };
-    h.parseDocument = html => html !== 'events' ? parse(html) : {
-        querySelector: selector => selector === '#eventTable' ? node() : null,
-        querySelectorAll: selector => selector === '.eventFleet' ? events() : [],
-    };
-}
-
-test('Expédition V2: a simultaneous return on click 1, 3, 5 or 6 does not interrupt the series', async () => {
-    for (const simultaneous of [1, 3, 5, 6]) {
-        const h = galaxyWithFleetCounter(3);
-        const count = () => 3 + h.clicks.length - Number(h.clicks.length >= simultaneous);
-        withExpeditionEvents(h, count, () => [
-            eventFleet(1, { returning: true }),
-            ...h.clicks.map((_, index) => eventFleet(10 + index)),
-        ]);
-        await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.run.status, 'completed', h.run.message);
-        assert.equal(h.run.expeditionV2LaunchCount, 9);
-        assert.equal(h.clicks.length, 9);
-        assert.ok(h.requests.every(([url, opts]) => new URL(url).origin === 'https://example.test' &&
-            (opts.method || 'GET') === 'GET' && opts.cache === 'no-store'));
-    }
-});
-
-test('Expédition V2: unchanged count plus an unrelated, old or ambiguous movement is not proof', async () => {
-    for (const rows of [
-        [eventFleet(1)], [eventFleet(2, { returning: true })], [eventFleet(2, { mission: 6 })],
-        [eventFleet(2, { origin: '6:109:14' })], [eventFleet(2, { target: '6:112:16' })],
-        [eventFleet(2), eventFleet(3)],
-    ]) {
-        const h = galaxyWithFleetCounter(3);
-        withExpeditionEvents(h, () => 3, () => h.clicks.length ? rows : [eventFleet(1)]);
-        await h.api.resumeExpeditionV2Automation('test');
-        assert.match(h.run.message, /non confirmé/);
-        assert.equal(h.run.expeditionV2LaunchCount, 0);
-        assert.equal(h.clicks.length, 1);
-    }
-});
-
-test('Expédition V2: Galaxy shows only total slots; read fleet slots until the last expedition', async () => {
-    const h = galaxyWithFleetCounter(8);
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'completed', h.run.message);
-    assert.equal(h.run.expeditionV2LaunchCount, 3);
-    assert.equal(h.clicks.length, 3);
-    assert.equal(h.requests.length, 4);
-    for (const [link, options] of h.requests) {
-        assert.equal(link, 'https://example.test/game/index.php?page=ingame&component=fleetdispatch');
-        assert.equal(options.method || 'GET', 'GET');
-        assert.equal(options.cache, 'no-store');
-    }
-    assert.deepEqual(h.navigations, []);
-});
-
-test('Expédition V2: no click when fleet slots are already full or the check was cancelled', async () => {
-    for (const cancel of [false, true]) {
-        const h = galaxyWithFleetCounter(cancel ? 4 : 11);
-        if (cancel) h.fetch = async () => { await h.api.stopAutomation('Annulé'); return { ok: false }; };
-        await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.clicks.length, 0);
-        assert.equal(h.run.status, cancel ? 'stopped' : 'completed');
-    }
-});
-
-test('Expédition V2: a frozen Galaxy expedition counter must not mask confirmed fleet dispatches', async () => {
-    const h = galaxyWithFleetCounter(9);
-    h.slots = node('Expéditions : 9/11');
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'completed', h.run.message);
-    assert.equal(h.clicks.length, 2);
-    assert.equal(h.run.expeditionV2LaunchCount, 2);
-});
-
-test('Expédition V2 retries only the read when Flotte updates late, never the send', async () => {
-    for (const success of [true, false]) {
-        const h = galaxyWithFleetCounter(10);
-        h.fetch = async link => {
-            h.requests.push(link);
-            return { ok: true, text: async () => success && h.requests.length === 3 ? '11' : '10' };
-        };
-        await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.requests.length, success ? 3 : 4);
-        assert.equal(h.run.status, success ? 'completed' : 'error');
-        assert.equal(h.run.expeditionV2LaunchCount, success ? 1 : 0);
-        assert.equal(h.clicks.length, 1);
-    }
-});
-
-test('Expédition V2 catches a slot that appears five seconds after the click', async () => {
-    const h = galaxyWithFleetCounter(10);
-    let clickedAt;
-    h.onClick = () => { clickedAt = h.now; };
-    h.fetch = async () => {
-        const used = h.now - clickedAt >= 5000 ? '11' : '10';
-        return { ok: true, text: async () => used };
-    };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'completed', h.run.message);
-    assert.equal(h.run.expeditionV2LaunchCount, 1);
-    assert.equal(h.clicks.length, 1);
-    assert.ok(h.now - clickedAt <= 7000);
-});
-
-test('Expédition V2 still sees a short limit notification during a slow fleet read', async () => {
-    const h = galaxyWithFleetCounter(8);
-    h.slots = node('Expéditions : 8/11');
-    h.fetch = async () => {
-        h.document.body = node('Trop d’expéditions simultanées');
-        await new Promise(resolve => setImmediate(resolve));
-        h.document.body = node();
-        return { ok: false };
-    };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'completed', h.run.message);
-    assert.equal(h.run.expeditionV2LaunchCount, 0);
-    assert.equal(h.clicks.length, 1);
-});
-
-test('Expédition V2 recovers from a failed initial read before sending', async () => {
-    const h = galaxyWithFleetCounter(9);
-    const fetch = h.fetch;
-    let first = true;
-    h.fetch = async (...args) => {
-        if (first) { first = false; throw new Error('network'); }
-        return fetch(...args);
-    };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'completed', h.run.message);
-    assert.equal(h.clicks.length, 2);
-    assert.equal(h.run.expeditionV2LaunchCount, 2);
-});
-
-test('Expédition V2 restores a cleared template but never replaces a different selection', async () => {
-    for (const next of ['0', '9']) {
-        const h = expeditionPage('expedition-v2-expeditions');
-        const sent = [];
-        h.slots = node('Expéditions : 6/8');
-        h.onClick = selector => {
-            if (!selector.includes('sendExpedition')) return;
-            sent.push(h.select.value);
-            h.select.value = next;
-            h.slots = node('Expéditions : ' + (6 + sent.length) + '/8');
-        };
-        await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.run.status, next === '0' ? 'completed' : 'error', h.run.message);
-        assert.deepEqual(sent, next === '0' ? ['42', '42'] : ['42']);
-        assert.equal(h.select.value, next);
-    }
-});
-
-test('Expédition V2 attempts to restore a cleared template just once per confirmed departure', async () => {
-    const h = expeditionPage('expedition-v2-expeditions');
-    h.slots = node('Expéditions : 6/8');
     h.onClick = selector => {
         if (!selector.includes('sendExpedition')) return;
-        h.slots = node('Expéditions : 7/8');
-        h.select.value = '0';
-    };
-    h.onDelay = () => {
-        if (h.run.expeditionV2LaunchCount && h.run.phase === 'expedition-v2-expeditions') {
-            h.select.value = '0';
-        }
+        assert.equal(selected, '151');
+        assert.equal(selector, '#sendExpeditionFleetTemplateFleet[onclick*="sendExpedtionFleetFromTemplate"]');
+        sends.push(h.delays.at(-1));
+        if (sends.length === 8) h.document.body.textContent = 'Trop d’expéditions simultanées';
     };
     await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'error');
-    assert.equal(h.clicks.filter(s => s.includes('sendExpedition')).length, 1);
-    assert.equal(h.clicks.filter(s => s.includes('galaxyExpeditionFleetTemplateContainer')).length, 1);
+    assert.equal(h.run.status, 'completed', h.run.message);
+    assert.ok(h.clicks[0].includes('.next.'));
+    assert.equal(h.clicks[1], h.clicks[0]);
+    assert.equal(h.clicks[2], '#galaxyExpeditionFleetTemplateContainer > span > a');
+    assert.equal(sends.length, 8);
+    assert.ok(sends.every(ms => ms >= 800 && ms <= 1400));
+    assert.equal(h.run.expeditionV2LaunchCount, 8);
+    assert.equal(requests, 0);
 });
 
-test('Expédition V2 rejects a different planet even when its slot count would confirm the click', async () => {
-    const h = galaxyWithFleetCounter(8);
-    const parse = h.parseDocument;
-    h.parseDocument = count => {
-        const doc = parse(count);
-        return { querySelector: selector => h.clicks.length && selector.includes('planet-id')
-            ? { content: '789' } : doc.querySelector(selector) };
-    };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'error');
-    assert.match(h.run.message, /planète modifiés/);
-    assert.equal(h.run.expeditionV2LaunchCount, 0);
-    assert.equal(h.clicks.length, 1);
-});
-
-test('Expédition V2 stops before sending if the displayed label hides an incorrect selection', async () => {
-    const h = expeditionPage('expedition-v2-expeditions');
-    h.select.value = '9';
-    h.trigger = { ...node('EXPE 8H'), getAttribute: () => '42' };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'error');
-    assert.deepEqual(h.clicks, []);
-});
-
-test('Expédition V2 recognizes identical successive notices in new, stacked or reused elements', async () => {
-    for (const mode of ['replace', 'stack', 'rewrite']) {
-        const h = expeditionPage('expedition-v2-expeditions');
-        const notice = () => ({ ...node('Expédition lancée'), firstChild: { nodeType: 3 } });
-        const messages = [notice()];
-        h.document.querySelectorAll = () => messages;
-        h.onClick = () => {
-            if (mode === 'replace') messages[0] = notice();
-            if (mode === 'stack') messages.push(notice());
-            if (mode === 'rewrite') messages[0].firstChild = { nodeType: 3 };
-        };
-        h.onDelay = () => {
-            if (h.run.expeditionV2LaunchCount === 3) h.slots = node('Expéditions : 8/8');
-        };
+test('Expédition V2 stops without clicking if already full, with each French apostrophe', async () => {
+    for (const apostrophe of ["'", '’', '`']) {
+        const h = harness(9, 'expedition-v2-expeditions');
+        h.document.body.textContent = 'Trop d' + apostrophe + 'expéditions   simultanées';
         await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.run.status, 'completed', mode + ': ' + h.run.message);
-        assert.equal(h.run.expeditionV2LaunchCount, 3);
-        assert.equal(h.clicks.length, 3);
+        assert.equal(h.run.status, 'completed');
+        assert.equal(h.clicks.length, 0);
     }
 });
 
-test('Expédition V2 ignores the same old expedition notice after it reappears or the page reloads', async () => {
-    const h = expeditionPage('expedition-v2-expeditions');
-    let toast = node('Expédition lancée');
-    h.document.querySelectorAll = () => [toast];
-    let pending;
-    h.onClick = () => {
-        pending = structuredClone(h.run);
-        toast.style = { opacity: '0' };
-    };
-    h.onDelay = () => { toast.style = { opacity: '1' }; };
+test('Expédition V2 cancels before the next click and retains the original 100-click limit', async () => {
+    const h = harness(9, 'expedition-v2-expeditions', { expeditionV2LaunchCount: 0 });
+    h.onDelay = () => h.clicks.length && h.api.stopAutomation('Annulé');
     await h.api.resumeExpeditionV2Automation('test');
-    assert.match(h.run.message, /non confirmé/);
-    h.storage.set(runKey, pending);
-    toast = node('Expédition lancée');
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'error');
-    assert.equal(h.run.expeditionV2LaunchCount, 0);
+    assert.equal(h.run.status, 'stopped');
     assert.equal(h.clicks.length, 1);
-});
-
-test('Expédition V2 stops on missing acknowledgement; no automatic resend after a reload', async () => {
-    const h = expeditionPage('expedition-v2-expeditions');
-    h.used = node('11');
-    const notice = node('Flotte envoyée');
-    h.document.querySelectorAll = () => [notice];
-    let pending;
-    h.onClick = () => { pending = structuredClone(h.run); };
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'error');
-    assert.match(h.run.message, /non confirmé/);
-    assert.equal(h.run.expeditionV2LaunchCount, 0);
-    assert.equal(h.clicks.length, 1);
-    h.storage.set(runKey, pending);
-    await h.api.resumeExpeditionV2Automation('test');
-    assert.equal(h.run.status, 'error');
-    assert.equal(h.clicks.length, 1);
-});
-
-test('Expédition V2 ignores unrelated fleet slots, accepts fresh game acknowledgements and stops on refusal', async () => {
-    for (const [message, expected] of [
-        ['', 0], ['Expédition lancée', 1], ['Flotte envoyée', 1], ['Erreur : flotte insuffisante', 0],
-    ]) {
-        const h = expeditionPage('expedition-v2-expeditions');
-        h.used = node('11');
-        h.document.querySelectorAll = () => h.clicks.length && message ? [node(message)] : [];
-        h.onDelay = () => {
-            if (h.clicks.length && !message.startsWith('Expédition')) h.used = node('12');
-            if (h.run.expeditionV2LaunchCount) h.slots = node('Expéditions : 8/8');
-        };
-        await h.api.resumeExpeditionV2Automation('test');
-        assert.equal(h.run.expeditionV2LaunchCount, expected, message);
-        assert.equal(h.run.status, expected ? 'completed' : 'error');
-        assert.equal(h.clicks.length, 1);
-        if (message.startsWith('Erreur')) assert.match(h.run.message, /refusé/);
-    }
+    const last = harness(9, 'expedition-v2-expeditions', { expeditionV2LaunchCount: 99 });
+    await last.api.resumeExpeditionV2Automation('test');
+    assert.equal(last.run.status, 'error');
+    assert.match(last.run.message, /100 tentatives/);
+    assert.equal(last.clicks.length, 1);
 });
 
 test('a new usable element ends the transition early, without mistaking existing fields for navigation', async () => {
@@ -1201,15 +867,4 @@ test('message scanning is scoped, batches changes and disconnects during its own
     stop();
     assert.equal(h.observer.target, null);
     assert.equal(timers.size, 0);
-});
-
-test('Expédition V2 reads a linked custom dropdown even without a native selector', () => {
-    const h = expeditionPage();
-    const query = h.query;
-    h.query = selector => selector === '#expeditionFleetTemplateSelect' ? null : query(selector);
-    const choices = h.api.readExpeditionTemplates();
-    assert.deepEqual(Array.from(choices, entry => entry.id), ['9', '42', '22']);
-    h.select.value = '42';
-    assert.equal(h.api.isExpeditionTemplateSelected(choices[1]), true);
-    assert.equal(h.api.isExpeditionTemplateSelected(choices[0]), false);
 });

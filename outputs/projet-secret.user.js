@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.26.3
+// @version      6.26.4
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.26.3';
+    const SCRIPT_VERSION = '6.26.4';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -288,10 +288,10 @@
     };
     const EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR =
         '#galaxyExpeditionFleetTemplateContainer > span > a';
-    const EXPEDITION_TEMPLATE_SELECT = '#expeditionFleetTemplateSelect';
-    const EXPEDITION_TEMPLATE_CONTAINER = '#galaxyExpeditionFleetTemplateContainer';
-    const EXPEDITION_DEFAULT_NAME = 'EXPE';
-    const EXPEDITION_V2_BUTTON_SELECTOR = '#sendExpeditionFleetTemplateFleet';
+    const EXPEDITION_V2_TEMPLATE_VALUE = '151';
+    const EXPEDITION_V2_BUTTON_SELECTOR =
+        '#sendExpeditionFleetTemplateFleet[onclick*="sendExpedtionFleetFromTemplate"]';
+    const EXPEDITION_V2_STOP_TEXT = 'trop d`expéditions simultanées';
     const EXPEDITION_V2_MAX_LAUNCHES = 100;
     const IMPORT_MAX_SELECTOR =
         '#div_importexport > div.content > div.right_box > div.right_content > div.payment > div > table > tbody > tr:nth-child(5) > td:nth-child(5) > a';
@@ -568,9 +568,6 @@
             installAttackReportControls();
         }
         const ui = await ensureUi();
-        if (component === 'galaxy' || document.querySelector(EXPEDITION_TEMPLATE_SELECT)) {
-            installExpeditionTemplateDiscovery();
-        }
         ui.refresh();
         watchUiRemoval();
         await resumeAutomationForThisTab();
@@ -1909,7 +1906,7 @@
                 }
                 .actions button:hover { filter: brightness(1.1); transform: translateY(-1px); }
                 .actions button:active { transform: translateY(0) scale(.98); }
-                .save, .expedition-model-refresh { background: linear-gradient(135deg, #475569, #334155); }
+                .save { background: linear-gradient(135deg, #475569, #334155); }
                 .start { background: linear-gradient(135deg, #2563eb, #4f46e5); }
                 .stop { background: linear-gradient(135deg, #9f2436, #be123c); }
                 .debug-progress {
@@ -2386,14 +2383,6 @@
                 .ghost-settings label { display: block; margin: 0; }
                 .ghost-settings input:not([type="checkbox"]) { width: 100%; margin-top: 5px; font-size: 16px; }
                 .ghost-runner-confirm:disabled { opacity: .48; cursor: not-allowed; }
-                .expedition-models { margin-bottom: 14px; }
-                .expedition-model-row { display:flex; gap:8px; align-items:center; }
-                .expedition-model-row select {
-                    min-width:0; flex:1; padding:10px; border-radius:10px;
-                    color:#f8fafc; background:#101b31; border:1px solid #475569;
-                    font:600 16px system-ui; color-scheme:dark;
-                }
-                .expedition-model-row button { padding:10px; border-radius:10px; }
                 .switch-fdv-choices { display: grid; gap: 12px; margin-top: 18px; }
                 .switch-fdv-choices button { padding: 14px; border-radius: 12px; }
                 .switch-fdv-choices button:disabled { opacity: .4; cursor: not-allowed; filter: grayscale(1); }
@@ -2598,14 +2587,6 @@
                         <label for="repatriation-completion-delay">Attente après Rappatriement (secondes)</label>
                         <input id="repatriation-completion-delay" class="repatriation-completion-delay" type="number" min="0" max="86400" step="1" inputmode="numeric" value="0">
                         <p class="field-help">Délai fixe appliqué après l’envoi de la flotte et avant l’action suivante. 0 = aucun délai. Enregistré dans Tampermonkey.</p>
-                    </div>
-                    <div class="expedition-models" hidden>
-                        <label for="secret-expedition-template">Modèle de flotte</label>
-                        <div class="expedition-model-row">
-                            <select id="secret-expedition-template" aria-describedby="secret-expedition-info"></select>
-                            <button class="expedition-model-refresh" type="button">Actualiser</button>
-                        </div>
-                        <p id="secret-expedition-info" class="field-help" aria-live="polite"></p>
                     </div>
                     <div class="ghost-settings" style="display:none">
                         <label class="wide">Lune de départ · galaxie : système : position
@@ -2911,10 +2892,6 @@
             repatriationDelayGroup: shadow.querySelector('.repatriation-delay-group'),
             repatriationCompletionDelay: shadow.querySelector('.repatriation-completion-delay'),
             linksFieldGroup: shadow.querySelector('.links-field-group'),
-            expeditionModels: shadow.querySelector('.expedition-models'),
-            expeditionTemplate: shadow.querySelector('#secret-expedition-template'),
-            expeditionModelInfo: shadow.querySelector('#secret-expedition-info'),
-            expeditionRefresh: shadow.querySelector('.expedition-model-refresh'),
             linksLabel: shadow.querySelector('.links-label'),
             mechaLinks2Group: shadow.querySelector('.mecha-links-2-group'),
             mechaLinks2: shadow.querySelector('#secret-mecha-links-2'),
@@ -2998,7 +2975,6 @@
         refs.namedLinkNames.forEach((input) => input.addEventListener('input', updateCounter));
         refs.namedLinkUrls.forEach((input) => input.addEventListener('input', updateCounter));
         refs.save.addEventListener('click', () => saveFromPanel());
-        refs.expeditionRefresh.addEventListener('click', () => renderExpeditionTemplates());
         refs.stop.addEventListener('click', () => {
             void stopAutomation('Arrêt demandé depuis le panneau.');
         });
@@ -3633,43 +3609,8 @@
             if (editingProfileId === 13) renderAttackTargetsList();
         };
 
-        function selectedExpeditionTemplate() {
-            const option = refs.expeditionTemplate.selectedOptions[0];
-            return option?.value ? { id: option.value, name: option.dataset.name } : null;
-        }
-
-        function renderExpeditionTemplates(saved = selectedExpeditionTemplate()) {
-            const live = readExpeditionTemplates();
-            if (live.length) cacheExpeditionTemplates(live);
-            const choices = live.length ? live : GM_getValue(expeditionKey('models'), []);
-            const selected = resolveExpeditionTemplate(choices, saved);
-            const select = refs.expeditionTemplate;
-            const option = (id, name, label) => {
-                const entry = document.createElement('option');
-                entry.value = id;
-                entry.dataset.name = name;
-                entry.textContent = label;
-                return entry;
-            };
-            const entries = choices.map(({ id, name }) => option(id, name,
-                choices.some(other => other.id !== id && other.name === name) ? name + ' · ' + id : name));
-            if (!selected) entries.unshift(option('', '', saved
-                ? 'Indisponible : ' + saved.name
-                : choices.length ? 'Choisir un modèle…' : 'Détection à la prochaine visite'));
-            select.replaceChildren(...entries);
-            select.value = selected?.id || '';
-            select.disabled = !choices.length;
-            refs.expeditionModelInfo.textContent = live.length
-                ? 'Modèles détectés dans Galaxie. Enregistrez pour appliquer votre choix.'
-                : choices.length
-                    ? 'Dernière liste de cet univers. Pour la mettre à jour, ouvrez Galaxie.'
-                    : 'Ouvrez Galaxie puis revenez ici. Sans choix, seul le modèle nommé EXPE sera accepté.';
-        }
-
         function loadProfileIntoPanel(profileId) {
             editingProfileId = normalizeEditorProfileId(profileId);
-            refs.expeditionModels.hidden = editingProfileId !== 9;
-            if (editingProfileId === 9) renderExpeditionTemplates(getStoredConfig(9).expeditionTemplate);
             refs.mechaLinks2Group.style.display = editingProfileId === 12 ? 'block' : 'none';
 
             if ([3, 10, 14].includes(editingProfileId)) {
@@ -3738,7 +3679,7 @@
                           : editingProfileId === 8
                             ? 'Une URL unique pour Ghost. Elle reste enregistrée dans le stockage privé de Tampermonkey.'
                           : editingProfileId === 9
-                            ? 'Enregistrez le lien Galaxie et choisissez le modèle à utiliser sur cet univers. Chaque envoi est vérifié avant le suivant.'
+                            ? 'Une URL unique. Expédition V2 choisit une direction et 0 à 6 déplacements, sélectionne EXPE, puis lance les expéditions jusqu’au message d’arrêt.'
                           : editingProfileId === 11
                             ? 'Une URL unique. Rappatriement sélectionne la flotte, conserve les unités demandées, stationne sur la lune et transfère les ressources.'
                           : editingProfileId === 12
@@ -4003,11 +3944,6 @@
                     showError('Utilisez une URL Galaxie de cet univers.');
                     return;
                 }
-                if (!selectedExpeditionTemplate() &&
-                    (!refs.expeditionTemplate.disabled || getStoredConfig(9).expeditionTemplate)) {
-                    showError('Choisissez un modèle disponible depuis la page Galaxie.');
-                    return;
-                }
             }
             if (editingProfileId === 8) {
                 const values = {};
@@ -4023,7 +3959,6 @@
             }
             showError('');
             saveConfig(editingProfileId, {
-                expeditionTemplate: editingProfileId === 9 ? selectedExpeditionTemplate() : null,
                 ghostSettings: flightSettings,
                 links: parsed.links,
                 mechaLinks2,
@@ -4157,11 +4092,6 @@
             },
             refresh,
             showError,
-            onExpeditionTemplatesChanged() {
-                if (editingProfileId === 9 && refs.panel.classList.contains('open')) {
-                    renderExpeditionTemplates(selectedExpeditionTemplate() || getStoredConfig(9).expeditionTemplate);
-                }
-            },
             showConstructionError: showConstructionRunnerError,
             isMounted: () => host.isConnected && document.documentElement.contains(host),
         };
@@ -7049,9 +6979,6 @@
                     ? Number(options.nextProfileId)
                     : null,
             phase: 'expedition-v2-open-link',
-            expeditionTemplate: config.expeditionTemplate,
-            expeditionUrl: config.links[0],
-            expeditionAttempts: 0,
             currentLinkIndex: 0,
             expeditionV2Direction: direction,
             expeditionV2DirectionTarget: directionTarget,
@@ -7070,14 +6997,11 @@
 
         GM_setValue(RUN_KEY, run);
         await setThisTabRunId(runId);
-        if (!getActiveRun(runId)) return;
         refreshUi();
         navigateToUrl(config.links[0], true);
     }
 
     async function resumeExpeditionV2Automation(runId) {
-        // Ne jamais enregistrer de nœuds DOM dans Tampermonkey.
-        let noticeNodes = null;
         try {
             let run = getActiveRun(runId);
             if (!run || run.profileId !== 9) return;
@@ -7086,10 +7010,6 @@
             const configuredUrl = config.links[0];
             if (!configuredUrl) {
                 throw new Error('L’URL d’Expédition V2 est absente ou invalide.');
-            }
-            if (new URL(configuredUrl).origin !== window.location.origin ||
-                (run.expeditionUrl && run.expeditionUrl !== configuredUrl)) {
-                throw new Error('Expédition V2 : univers ou URL modifiés. Relancez depuis Galaxie.');
             }
 
             while (true) {
@@ -7190,93 +7110,82 @@
                 }
 
                 if (run.phase === 'expedition-v2-open-template') {
-                    const visible = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
-                    const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
-                    const model = resolveExpeditionTemplate(readExpeditionTemplates(), run.expeditionTemplate);
-                    if (model && isExpeditionTemplateSelected(model)) {
-                        updateRun(runId, { phase: 'expedition-v2-confirm-expe', expeditionActiveModel: model });
-                        continue;
-                    }
-                    if (!visible && select && isElementVisible(select)) {
-                        const choice = await waitForExpeditionModel(run);
-                        if (!choice || !getActiveRun(runId)) return;
-                        updateRun(runId, { phase: 'expedition-v2-confirm-expe', expeditionActiveModel: choice });
-                        select.value = choice.id;
-                        select.dispatchEvent(new Event('input', { bubbles: true }));
-                        select.dispatchEvent(new Event('change', { bubbles: true }));
-                        continue;
-                    }
-                    const trigger = await waitForElement(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR, {
-                        timeoutMs: ELEMENT_TIMEOUT_MS, clickable: true,
+                    updateRun(runId, {
+                        message: 'Expédition V2 — étape 3/4 : ouvrir la liste des modèles de flotte…',
                     });
+                    refreshUi();
+                    const templateTrigger = await waitForElement(
+                        EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR,
+                        {
+                            timeoutMs: ELEMENT_TIMEOUT_MS,
+                            clickable: true,
+                        }
+                    );
                     if (!getActiveRun(runId)) return;
+                    const dropdownId = String(templateTrigger.getAttribute('rel') || '')
+                        .trim()
+                        .replace(/^#/, '');
+
                     updateRun(runId, {
                         phase: 'expedition-v2-select-expe',
-                        expeditionV2PendingDelayMs: getRandomDelayMs(EXPEDITION_V2_DELAY_MIN_MS, EXPEDITION_V2_DELAY_MAX_MS),
-                        expeditionV2PendingDelayLabel: 'l’ouverture des modèles',
-                        message: 'Expédition V2 — lecture des modèles de cet univers…',
+                        expeditionV2TemplateDropdownId: dropdownId,
+                        expeditionV2PendingDelayMs: getRandomDelayMs(
+                            EXPEDITION_V2_DELAY_MIN_MS,
+                            EXPEDITION_V2_DELAY_MAX_MS
+                        ),
+                        expeditionV2PendingDelayLabel: 'l’ouverture de la liste des modèles',
+                        message:
+                            `Expédition V2 — étape 3/4 : liste ouverte` +
+                            `${dropdownId ? ` (${dropdownId})` : ''}.`,
                     });
-                    trigger.click();
+                    refreshUi();
+                    templateTrigger.click();
                     continue;
                 }
 
                 if (run.phase === 'expedition-v2-select-expe') {
-                    const model = await waitForExpeditionModel(run);
-                    if (!model) return;
-                    const option = await waitForExpeditionOption(run, model);
-                    if (!option || !getActiveRun(runId)) return;
+                    updateRun(runId, {
+                        message: `Expédition V2 — étape 3/4 : cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})…`,
+                    });
+                    refreshUi();
+                    const expeOption = await waitForExpeditionV2TemplateOption(
+                        run.expeditionV2TemplateDropdownId,
+                        ELEMENT_TIMEOUT_MS
+                    );
+                    if (!getActiveRun(runId)) return;
+
                     updateRun(runId, {
                         phase: 'expedition-v2-confirm-expe',
-                        expeditionActiveModel: model,
-                        expeditionV2PendingDelayMs: getRandomDelayMs(EXPEDITION_V2_DELAY_MIN_MS, EXPEDITION_V2_DELAY_MAX_MS),
-                        expeditionV2PendingDelayLabel: 'la sélection de « ' + model.name + ' »',
-                        message: 'Expédition V2 — vérification du modèle « ' + model.name + ' »…',
+                        expeditionV2PendingDelayMs: getRandomDelayMs(
+                            EXPEDITION_V2_DELAY_MIN_MS,
+                            EXPEDITION_V2_DELAY_MAX_MS
+                        ),
+                        expeditionV2PendingDelayLabel: 'la sélection du modèle EXPE',
+                        message: 'Expédition V2 — étape 3/4 terminée : option EXPE sélectionnée.',
                     });
-                    option.click();
+                    refreshUi();
+                    expeOption.click();
                     continue;
                 }
 
                 if (run.phase === 'expedition-v2-confirm-expe') {
-                    const model = run.expeditionActiveModel;
-                    const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
-                    while (!isExpeditionTemplateSelected(model)) {
-                        if (!getActiveRun(runId)) return;
-                        if (!model || Date.now() >= deadline) {
-                            throw new Error('Modèle de flotte non confirmé par OGame. Aucun envoi.');
-                        }
-                        await delay(100);
-                    }
                     updateRun(runId, {
-                        phase: 'expedition-v2-expeditions',
-                        message: 'Expédition V2 — modèle « ' + model.name + ' » confirmé.',
+                        message: 'Expédition V2 — étape 3/4 : vérifier que le modèle EXPE est actif…',
                     });
                     refreshUi();
-                    continue;
-                }
+                    await waitForExpeditionV2TemplateSelection(ELEMENT_TIMEOUT_MS);
+                    if (!getActiveRun(runId)) return;
 
-                if (run.phase === 'expedition-v2-await-send') {
-                    const result = await waitForExpeditionReceipt(run, noticeNodes);
-                    noticeNodes = null;
-                    if (!result || !getActiveRun(runId)) return;
-                    if (result === 'limit') {
-                        await completeExpeditionV2(runId);
-                        return;
-                    }
-                    const count = (run.expeditionV2LaunchCount || 0) + 1;
                     updateRun(runId, {
                         phase: 'expedition-v2-expeditions',
-                        expeditionV2LaunchCount: count,
-                        expeditionVerifiedSlots: result.slots,
-                        expeditionReceipt: null,
-                        message: 'Expédition V2 — ' + count + ' envoi(s) confirmé(s).',
+                        message: 'Expédition V2 — étape 3/4 confirmée : modèle EXPE actif.',
                     });
                     refreshUi();
                     continue;
                 }
 
                 if (run.phase === 'expedition-v2-expeditions') {
-                    if (hasExpeditionV2StopText() || run.expeditionVerifiedSlots?.remaining === 0 ||
-                        expeditionSlotsNow()?.remaining === 0) {
+                    if (hasExpeditionV2StopText()) {
                         await completeExpeditionV2(runId);
                         return;
                     }
@@ -7311,48 +7220,10 @@
                         continue;
                     }
 
-                    // Si le jeu est revenu sur « - », le bouton d'envoi peut déjà être masqué.
-                    // Repasser une seule fois par le menu, jamais sur un autre modèle choisi.
-                    if (launchCount > 0 && run.expeditionRestoredAfter !== launchCount &&
-                        isExpeditionTemplateCleared()) {
-                        updateRun(runId, {
-                            phase: 'expedition-v2-open-template',
-                            expeditionTemplate: run.expeditionActiveModel,
-                            expeditionRestoredAfter: launchCount,
-                            expeditionV2LaunchDelayReady: false,
-                            message: 'Expédition V2 — modèle réinitialisé, nouvelle sélection…',
-                        });
-                        refreshUi();
-                        continue;
-                    }
-
-                    // Galaxie n'affiche parfois que les slots de flotte. Garder le dernier
-                    // compteur confirmé pour ne pas relire Flotte deux fois entre deux clics.
-                    const liveSlots = expeditionSlotsNow();
-                    let baseline = run.expeditionVerifiedSlots || liveSlots;
-                    if (!baseline || (launchCount > 0 && !run.expeditionVerifiedSlots) ||
-                        (liveSlots && liveSlots.used < baseline.used)) {
-                        updateRun(runId, { message: 'Expédition V2 — lecture des créneaux sur Flotte…' });
-                        refreshUi();
-                        baseline = await readExpeditionFleetPage() || baseline;
-                        if (!getActiveRun(runId)) return;
-                        if (!baseline && planMeta('player-id') && planMeta('planet-id')) {
-                            // Sans valeur de départ, une lecture après le clic ne prouve rien.
-                            await delay(300);
-                            if (!getActiveRun(runId)) return;
-                            baseline = expeditionSlotsNow() || await readExpeditionFleetPage();
-                            if (!getActiveRun(runId)) return;
-                        }
-                        if (baseline?.remaining === 0) {
-                            await completeExpeditionV2(runId);
-                            return;
-                        }
-                    }
-                    const route = expeditionRoute();
-                    const departures = route && await readExpeditionDepartures(route, 1500);
-                    if (!getActiveRun(runId)) return;
                     updateRun(runId, {
-                        message: `Expédition V2 — étape 4/4 : clic d’envoi de l’expédition ${launchCount + 1}…`,
+                        message:
+                            `Expédition V2 — étape 4/4 : clic d’envoi de l’expédition ` +
+                            `${launchCount + 1}…`,
                     });
                     refreshUi();
                     const expeditionButton = await waitForElement(EXPEDITION_V2_BUTTON_SELECTOR, {
@@ -7361,35 +7232,16 @@
                     });
                     if (!getActiveRun(runId)) return;
 
-                    if (hasExpeditionV2StopText()) {
-                        await completeExpeditionV2(runId);
-                        return;
-                    }
-                    if (!isExpeditionTemplateSelected(run.expeditionActiveModel)) {
-                        throw new Error('Expédition V2 : le modèle actif a changé. Aucun nouvel envoi.');
-                    }
-                    if (route && route !== expeditionRoute()) {
-                        throw new Error('Expédition V2 : départ ou destination modifiés avant le clic.');
-                    }
-                    noticeNodes = new Map();
-                    const before = expeditionSnapshot(noticeNodes);
-                    if (departures) before.departures = { route, ids: departures };
-                    before.galaxyHasExpeditionSlots = Boolean(before.slots);
-                    if (baseline && (!before.slots || before.slots.used < baseline.used)) before.slots = baseline;
-                    if (before.slots?.remaining === 0) {
-                        await completeExpeditionV2(runId);
-                        return;
-                    }
-                    // Persister la demande, pas une réussite : un rechargement ne doit jamais rejouer le clic.
+                    const nextLaunchCount = launchCount + 1;
                     updateRun(runId, {
-                        phase: 'expedition-v2-await-send',
-                        expeditionAttempts: (run.expeditionAttempts || 0) + 1,
-                        expeditionReceipt: { ...before, deadline: Date.now() + ELEMENT_TIMEOUT_MS },
+                        expeditionV2LaunchCount: nextLaunchCount,
                         expeditionV2LaunchDelayReady: false,
                         expeditionV2PendingDelayMs: 0,
                         expeditionV2PendingDelayLabel: '',
                         expeditionV2PendingDelayPosition: '',
-                        message: `Expédition V2 — envoi n° ${launchCount + 1}, confirmation en attente…`,
+                        message:
+                            `Expédition V2 — ${nextLaunchCount} expédition(s) lancée(s), ` +
+                            'recherche du message d’arrêt…',
                     });
                     refreshUi();
                     expeditionButton.click();
@@ -7432,7 +7284,12 @@
     }
 
     function hasExpeditionV2StopText() {
-        return hasVisibleGameText(/trop d[`’']expéditions simultanées/iu);
+        const pageText = String(document.body?.textContent || document.documentElement?.textContent || '')
+            .normalize('NFC')
+            .replace(/[’']/g, '`')
+            .replace(/\s+/g, ' ')
+            .toLocaleLowerCase('fr-FR');
+        return pageText.includes(EXPEDITION_V2_STOP_TEXT);
     }
 
     // innerText exclut les messages en display:none. Vérifier aussi les notifications
@@ -7510,7 +7367,9 @@
             status: 'completed',
             phase: 'expedition-v2-completed',
             updatedAt: Date.now(),
-            message: 'Limite d’expéditions atteinte. ' + (run.expeditionV2LaunchCount || 0) + ' envoi(s) confirmé(s).',
+            message:
+                `Expédition V2 terminée après ${Math.max(0, Number(run.expeditionV2LaunchCount) || 0)} ` +
+                'lancement(s) : le message d’arrêt a été détecté.',
         });
         await clearThisTabRunId(runId);
         refreshUi();
@@ -8914,10 +8773,10 @@
                 'expedition-v2-direction':
                     `Étape 2/4 — direction ${direction}, ${directionClicks}/${directionTarget} clic(s)`,
                 'expedition-v2-open-template': 'Étape 3/4 — ouvrir la liste des modèles',
-                'expedition-v2-select-expe': 'Étape 3/4 — sélectionner le modèle',
-                'expedition-v2-confirm-expe': 'Étape 3/4 — confirmer le modèle',
-                'expedition-v2-expeditions': 'Étape 4/4 — préparer l’envoi',
-                'expedition-v2-await-send': 'Étape 4/4 — vérifier l’envoi',
+                'expedition-v2-select-expe': `Étape 3/4 — cliquer sur EXPE (${EXPEDITION_V2_TEMPLATE_VALUE})`,
+                'expedition-v2-confirm-expe': 'Étape 3/4 — confirmer le modèle EXPE',
+                'expedition-v2-expeditions':
+                    `Étape 4/4 — ${launchCount} lancement(s), attente du message d’arrêt`,
                 'expedition-v2-completed': 'Expédition V2 terminée',
             };
             actionLabel = labels[run.phase] || `Phase inconnue : ${run.phase}`;
@@ -8933,8 +8792,7 @@
         const message = typeof run.message === 'string' ? run.message : '';
         return (
             `${runLabel}\nDirection ${direction} · Déplacements ${directionClicks}/${directionTarget} · ` +
-            `Modèle : ${run.expeditionActiveModel?.name || run.expeditionTemplate?.name || EXPEDITION_DEFAULT_NAME}\n` +
-            `Envois confirmés : ${launchCount} · Tentatives : ${run.expeditionAttempts || 0}\n${actionLabel}` +
+            `Expéditions ${launchCount}\n${actionLabel}` +
             (message ? `\n${message}` : '')
         );
     }
@@ -9253,7 +9111,6 @@
             smallTransporterCapacity,
             largeTransporterCapacity,
             attackCounters,
-            expeditionTemplate: normalizedProfileId === 9 ? stored.expeditionTemplate || null : null,
             ghostSettings: normalizedProfileId === 8 ? parseGhostSettings(stored.ghostSettings) : undefined,
         };
     }
@@ -9265,7 +9122,7 @@
             if (!url || new URL(url).origin !== window.location.origin) {
                 throw new Error('Expédition V2 : URL de cet univers requise.');
             }
-            GM_setValue(expeditionKey('config'), { links: [url], expeditionTemplate: config.expeditionTemplate || null });
+            GM_setValue(expeditionKey('config'), { links: [url] });
             return;
         }
         if (normalizedProfileId === 12) {
@@ -11542,290 +11399,58 @@
         return url && new URL(url).origin === window.location.origin ? legacy : null;
     }
 
-    function templateName(value) {
-        return String(value || '').normalize('NFC').replace(/\s+/g, ' ').trim();
-    }
+    async function waitForExpeditionV2TemplateOption(dropdownId, timeoutMs) {
+        const normalizedDropdownId = String(dropdownId || '').trim().replace(/^#/, '');
+        const deadline = Date.now() + timeoutMs;
 
-    function expeditionDropdown() {
-        const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
-        const id = trigger?.getAttribute('rel')?.trim().replace(/^#/, '');
-        return (id && document.getElementById(id)) || document.querySelector(EXPEDITION_TEMPLATE_CONTAINER + ' ul');
-    }
-
-    function readExpeditionTemplates() {
-        const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
-        const models = new Map();
-        const collect = nodes => {
-            for (const node of nodes || []) {
-                const id = String(node.value ?? node.getAttribute('data-value') ?? '').trim();
-                const name = templateName(node.textContent);
-                if (node.disabled || node.hidden || !id || id === '0' || !name || name === '-') continue;
-                models.set(id, { id, name });
-            }
-        };
-        collect(select?.options);
-        if (!models.size) collect(expeditionDropdown()?.querySelectorAll('a[data-value]'));
-        return [...models.values()];
-    }
-
-    function cacheExpeditionTemplates(models) {
-        if (!models.length) return false;
-        const key = expeditionKey('models');
-        if (JSON.stringify(GM_getValue(key, [])) === JSON.stringify(models)) return false;
-        GM_setValue(key, models);
-        return true;
-    }
-
-    function resolveExpeditionTemplate(models, saved) {
-        const name = saved?.name || EXPEDITION_DEFAULT_NAME;
-        const named = models.filter(item => item.name === name);
-        return named.find(item => item.id === saved?.id) || (named.length === 1 ? named[0] : null);
-    }
-
-    function installExpeditionTemplateDiscovery() {
-        const scan = () => {
-            if (cacheExpeditionTemplates(readExpeditionTemplates())) {
-                void uiPromise?.then(ui => ui.onExpeditionTemplatesChanged());
-            }
-        };
-        watchGameArea(EXPEDITION_TEMPLATE_CONTAINER + ', ' + EXPEDITION_TEMPLATE_SELECT, area => {
-            scan();
-            const observer = new MutationObserver(scan);
-            observer.observe(area, { childList: true, subtree: true, characterData: true,
-                attributes: true, attributeFilter: ['value', 'data-value', 'hidden', 'disabled', 'rel'] });
-            return () => observer.disconnect();
-        });
-    }
-
-    function isExpeditionTemplateCleared() {
-        const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
-        const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
-        if (!select && !trigger) return false;
-        if (select && select.value !== '0') return false;
-        return !trigger || (trigger.getAttribute('data-value') === '0' &&
-            templateName(trigger.textContent) === '-');
-    }
-
-    function isExpeditionTemplateSelected(model) {
-        if (!model) return false;
-        const select = document.querySelector(EXPEDITION_TEMPLATE_SELECT);
-        const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
-        if (!select && !trigger) return false;
-        if (select && (String(select.value) !== model.id ||
-            templateName(select.selectedOptions?.[0]?.textContent) !== model.name)) return false;
-        if (trigger) {
-            const id = trigger.getAttribute('data-value');
-            if ((id != null && id !== model.id) || templateName(trigger.textContent) !== model.name) return false;
-            if (!select && !id) return false;
-        }
-        return true;
-    }
-
-    async function waitForExpeditionModel(run) {
-        const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
-        let models = [];
-        do {
-            if (!getActiveRun(run.runId)) return null;
-            models = readExpeditionTemplates();
-            const model = resolveExpeditionTemplate(models, run.expeditionTemplate);
-            if (model) {
-                cacheExpeditionTemplates(models);
-                return model;
-            }
-            await delay(150);
-        } while (Date.now() < deadline);
-        cacheExpeditionTemplates(models);
-        const name = run.expeditionTemplate?.name || EXPEDITION_DEFAULT_NAME;
-        throw new Error('Modèle « ' + name + ' » absent ou ambigu. Choisissez le modèle dans la configuration Expédition V2.');
-    }
-
-    async function waitForExpeditionOption(run, model) {
-        const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
         while (Date.now() < deadline) {
-            if (!getActiveRun(run.runId)) return null;
-            const options = expeditionDropdown()?.querySelectorAll('a[data-value]') || [];
-            const option = [...options].find(el => el.getAttribute('data-value') === model.id &&
-                templateName(el.textContent) === model.name && isElementVisible(el) && isElementClickable(el));
-            if (option) return option;
-            await delay(100);
-        }
-        throw new Error('Option « ' + model.name + ' » introuvable dans le menu de flotte.');
-    }
-
-    function expeditionSlotsNow(doc = document) {
-        const slot = doc.querySelector('#slots [data-tooltip-title*="expédition" i]') ||
-            doc.querySelector(EXPEDITION_SLOTS_SELECTOR);
-        const text = String(slot?.innerText || slot?.textContent || '');
-        if (!/expédition/i.test(text + ' ' + (slot?.getAttribute?.('data-tooltip-title') || ''))) return null;
-        const match = text.match(/(\d+)\s*\/\s*(\d+)/);
-        if (!match || Number(match[2]) < 1 || Number(match[1]) > Number(match[2])) return null;
-        return { used: Number(match[1]), maximum: Number(match[2]), remaining: Number(match[2]) - Number(match[1]) };
-    }
-
-    async function readExpeditionDocument(events, timeoutMs) {
-        const player = planMeta('player-id');
-        const planet = planMeta('planet-id');
-        if (!player || !planet || timeoutMs <= 0) return null;
-        const controller = new AbortController();
-        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-        let doc;
-        try {
-            // Lecture seule, sans changement de planète ni navigation dans l'onglet.
-            const url = new URL(events
-                ? '/game/index.php?page=componentOnly&component=eventList&ajax=1'
-                : '/game/index.php?page=ingame&component=fleetdispatch', window.location.origin);
-            const response = await fetch(url.href, {
-                mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+            const dropdown = normalizedDropdownId
+                ? document.getElementById(normalizedDropdownId)
+                : null;
+            const scopedCandidates = dropdown
+                ? [...dropdown.querySelectorAll(`a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`)]
+                : [];
+            const globalCandidates = [
+                ...document.querySelectorAll(`a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`),
+            ];
+            const candidates = [...new Set([...scopedCandidates, ...globalCandidates])];
+            const option = candidates.find((element) => {
+                const text = String(element.textContent || '').replace(/\s+/g, ' ').trim();
+                return text === 'EXPE' && isElementVisible(element) && isElementClickable(element);
             });
-            if (!response.ok) return null;
-            doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-        } catch {
-            return null;
-        } finally {
-            window.clearTimeout(timer);
+
+            if (option) return option;
+            await delay(75);
         }
-        const remotePlayer = doc.querySelector('meta[name="ogame-player-id"]')?.content;
-        const remotePlanet = doc.querySelector('meta[name="ogame-planet-id"]')?.content;
-        // La liste d'événements est un fragment sans les balises meta de Flotte.
-        if (!events && (!remotePlayer || !remotePlanet)) return null;
-        if ((remotePlayer && remotePlayer !== player) || (remotePlanet && remotePlanet !== planet) ||
-            planMeta('player-id') !== player || planMeta('planet-id') !== planet) {
-            throw new Error('Expédition V2 : compte ou planète modifiés. Vérifiez le départ.');
-        }
-        return doc;
+
+        const selectorDescription = normalizedDropdownId
+            ? `#${normalizedDropdownId} a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"]`
+            : `a[data-value="${EXPEDITION_V2_TEMPLATE_VALUE}"] avec le texte EXPE`;
+        throw new ElementNotFoundError(selectorDescription, timeoutMs);
     }
 
-    async function readExpeditionFleetPage(timeoutMs = 3000) {
-        const doc = await readExpeditionDocument(false, timeoutMs);
-        return doc && expeditionSlotsNow(doc);
-    }
+    async function waitForExpeditionV2TemplateSelection(timeoutMs) {
+        const deadline = Date.now() + timeoutMs;
 
-    function expeditionRoute() {
-        const origin = planCoordinates(planMeta('planet-coordinates'));
-        const galaxy = document.querySelector('#galaxy_input, #galaxyHeader input[name="galaxy"]')?.value;
-        const system = document.querySelector('#system_input, #galaxyHeader input[name="system"]')?.value;
-        const target = planCoordinates([galaxy, system, 16].join(':'));
-        return origin && target ? origin + '>' + target : null;
-    }
+        while (Date.now() < deadline) {
+            const nativeSelect = document.querySelector('#expeditionFleetTemplateSelect');
+            const trigger = document.querySelector(EXPEDITION_V2_TEMPLATE_TRIGGER_SELECTOR);
+            const triggerValue = String(trigger?.getAttribute('data-value') || '').trim();
+            const triggerText = String(trigger?.textContent || '').replace(/\s+/g, ' ').trim();
 
-    async function readExpeditionDepartures(route, timeoutMs) {
-        const doc = await readExpeditionDocument(true, timeoutMs);
-        if (!doc || route !== expeditionRoute()) return null;
-        const rows = doc.querySelectorAll('.eventFleet');
-        if (!rows.length && !doc.querySelector('#eventTable')) return null;
-        const ids = new Set();
-        for (const row of rows) {
-            if (row.getAttribute('data-mission-type') !== '15' ||
-                row.getAttribute('data-return-flight') !== 'false') continue;
-            const origin = planCoordinates(row.querySelector('.coordsOrigin')?.textContent);
-            const target = planCoordinates(row.querySelector('.destCoords')?.textContent);
-            if (!origin || !target || !/^eventRow-\d+$/.test(row.id)) return null;
-            if (origin + '>' + target === route) ids.add(row.id);
+            if (
+                nativeSelect?.value === EXPEDITION_V2_TEMPLATE_VALUE ||
+                triggerValue === EXPEDITION_V2_TEMPLATE_VALUE ||
+                triggerText === 'EXPE'
+            ) {
+                return;
+            }
+            await delay(75);
         }
-        return [...ids];
-    }
 
-    function expeditionSnapshot(noticeNodes, replacements) {
-        const slots = expeditionSlotsNow();
-        const total = document.querySelector(LIFEFORM_SLOT_USED_SELECTOR);
-        const value = String(total?.innerText || total?.textContent || '').trim();
-        const fleetUsed = /^\d+$/.test(value) ? Number(value) : null;
-        const notices = document.querySelectorAll?.(
-            '#galaxyContent .success, #galaxyContent .error, #fleetstatus, #galaxyMessages, #galaxy_messages, ' +
-            '#notifyContent, #notification, .ui-dialog-content, .message.success, .message.error, [role="alert"], [role="status"]'
-        ) || [];
-        const messages = [];
-        for (const el of notices) {
-            const visible = isElementVisible(el);
-            const message = templateName(visible ? el.innerText : el.textContent);
-            if (!message) continue;
-            if (visible) messages.push(message);
-            if (!noticeNodes || (replacements && !visible)) continue;
-            const content = el.firstChild?.nodeType === 3 ? el.firstChild : el;
-            const previous = noticeNodes.get(el);
-            if (replacements && (previous?.message !== message || previous.content !== content)) {
-                replacements.push(message);
-            }
-            noticeNodes.set(el, { message, content });
-        }
-        return { slots, fleetUsed, messages };
-    }
-
-    async function checkExpeditionProgress(run, increased, check) {
-        const before = run.expeditionReceipt;
-        const remaining = () => Math.min(1800, before.deadline - Date.now());
-        const slots = before.slots ? await readExpeditionFleetPage(remaining()) : null;
-        // Une expédition peut rentrer pendant que la suivante part : le total reste
-        // identique. Seul un nouveau trajet aller de la même origine vers la même
-        // position 16 peut alors confirmer le clic en l'absence de notification.
-        if (!increased(slots) && before.departures && check <= 2 && remaining() > 0 &&
-            getActiveRun(run.runId)?.expeditionReceipt?.deadline === before.deadline) {
-            const { route, ids } = before.departures;
-            const current = await readExpeditionDepartures(route, remaining());
-            if (current?.filter(id => !ids.includes(id)).length === 1) return { departed: true };
-        }
-        return { slots };
-    }
-
-    async function waitForExpeditionReceipt(run, noticeNodes) {
-        const before = run.expeditionReceipt;
-        let previous = before?.messages || [];
-        let fleetAcknowledged = false;
-        const checkTimes = [900, 3500, 5550];
-        let checks = 0;
-        let reading = null;
-        let verified = null;
-        const increased = slots => before.slots && slots?.maximum === before.slots.maximum &&
-            slots.used === before.slots.used + 1;
-        while (before && getActiveRun(run.runId)) {
-            if (hasExpeditionV2StopText()) return 'limit';
-            const fresh = [];
-            const now = expeditionSnapshot(noticeNodes, fresh);
-            // Après rechargement, les nœuds sont tous nouveaux : comparer uniquement
-            // le texte au dernier état enregistré, sans valider un ancien message.
-            if (!noticeNodes) fresh.push(...now.messages.filter(msg => !previous.includes(msg)));
-            previous = now.messages;
-            if (fresh.some(msg => /impossible|insuffisant|aucun (?:slot|vaisseau)|pas assez|échec|erreur|refusé/i.test(msg))) {
-                throw new Error('Expédition V2 : envoi refusé par OGame. Vérifiez la flotte et les ressources.');
-            }
-            if (increased(now.slots)) return { slots: now.slots };
-            if (increased(verified)) return { slots: verified };
-            if (fresh.some(msg => /expédition (?:a (?:bien )?été |est )?(?:lancée|envoyée|en route)/iu.test(msg))) {
-                return { slots: null };
-            }
-            // Un slot de flotte générique peut aussi être pris par une autre mission.
-            if (fresh.some(msg => FLEET_SENT_MESSAGE.test(msg))) fleetAcknowledged = true;
-            if ((!before.slots || before.galaxyHasExpeditionSlots === false) &&
-                fleetAcknowledged && Number.isInteger(before.fleetUsed) &&
-                now.fleetUsed === before.fleetUsed + 1) {
-                return { slots: null };
-            }
-            if (!Number.isFinite(before.deadline) || Date.now() >= before.deadline) break;
-            // Une notification peut être brève ou identique à la précédente. Si Galaxie
-            // reste muette, relire le compteur dédié, sans jamais rejouer l'envoi.
-            const elapsed = Date.now() - (before.deadline - ELEMENT_TIMEOUT_MS);
-            if (!reading && (before.slots || before.departures) &&
-                checks < checkTimes.length && elapsed >= checkTimes[checks]) {
-                checks++;
-                // Continuer à lire Galaxie pendant la requête : une alerte peut disparaître
-                // avant le retour de Flotte. Ne jamais lancer deux lectures simultanées.
-                reading = checkExpeditionProgress(run, increased, checks)
-                    .catch(error => ({ error }));
-            }
-            const tick = delay(Math.min(150, Math.max(1, before.deadline - Date.now())));
-            const response = await (reading ? Promise.race([reading, tick]) : tick);
-            if (response) {
-                reading = null;
-                if (response.error) throw response.error;
-                verified = response.slots || verified;
-                if (response.departed) return { slots: null };
-            }
-        }
-        if (!getActiveRun(run.runId)) return null;
-        const detail = !before?.slots ? 'Compteur d’expéditions introuvable.' :
-            !verified ? 'Confirmation Flotte indisponible.' :
-                `Créneaux : ${before.slots.used} → ${verified.used}/${verified.maximum}.`;
-        throw new Error(`Expédition V2 : envoi non confirmé (n° ${run.expeditionAttempts}). ${detail} Vérifiez les mouvements avant de relancer.`);
+        throw new Error(
+            `Le clic sur EXPE a été effectué, mais la page n’a pas confirmé le modèle ${EXPEDITION_V2_TEMPLATE_VALUE}.`
+        );
     }
 
     async function readExpeditionSlots(timeoutMs) {
