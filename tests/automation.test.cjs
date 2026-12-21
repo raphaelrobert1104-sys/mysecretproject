@@ -558,7 +558,7 @@ function ghostPage(phase = 'ghost-send-fleet') {
     h.query = selector => elements[selector];
     h.elements = elements;
     h.game.fleetDispatcher = {
-        mission: 6, realSpeedPercent: 2, speedPercent: 2,
+        mission: 16, realSpeedPercent: 2, speedPercent: 2,
         targetPlanet: { galaxy: 6, system: 110, position: 16 },
     };
     return h;
@@ -639,6 +639,7 @@ test('Ghost checks the live destination, speed, mission and moon immediately bef
         h => { h.elements['#system'].value = '109'; },
         h => { h.game.fleetDispatcher.targetPlanet.position = 15; },
         h => { h.game.fleetDispatcher.realSpeedPercent = 1; },
+        h => { h.game.fleetDispatcher.mission = 6; },
         h => { h.game.fleetDispatcher.mission = 3; },
         h => { h.elements['meta[name="ogame-planet-type"]'].content = 'planet'; },
     ]) {
@@ -655,8 +656,9 @@ test('Ghost checks the live destination, speed, mission and moon immediately bef
     assert.match(h.api.formatGhostDebugProgress(h.run), /6:110:16 · 20 %/);
 });
 
-test('Ghost recalibrates on the real return and reports the measured destination, not the estimate', async () => {
-    const h = ghostPage('ghost-set-system');
+test('Ghost selects Voyage, recalibrates on the real return and sends only on mission 16', async () => {
+    const h = ghostPage('ghost-select-mission');
+    assert.match(h.api.formatGhostDebugProgress(h.run), /sélectionner Voyage/);
     h.now = Date.UTC(2027, 0, 4, 12);
     const target = h.now + 2000 * h.api.calculateGhostFlightSeconds(3650, 550, 10, 2);
     h.run.ghostTargetTimestamp = target;
@@ -664,6 +666,11 @@ test('Ghost recalibrates on the real return and reports the measured destination
     h.run.ghostSuggestedCoordinate = h.api.calculateGhostCoordinateSuggestion(target, 550);
     assert.equal(h.run.ghostSuggestedCoordinate.system, 99);
     const dispatcher = h.game.fleetDispatcher;
+    dispatcher.mission = 6;
+    h.onClick = selector => {
+        if (selector === '#missionButton16') dispatcher.mission = 16;
+        else assert.equal(dispatcher.mission, 16);
+    };
     const pad = n => String(n).padStart(2, '0');
     function refresh() {
         const { system } = dispatcher.targetPlanet;
@@ -692,9 +699,10 @@ test('Ghost recalibrates on the real return and reports the measured destination
     assert.equal(h.run.ghostFlight.speedPercent, 10);
     assert.equal(h.run.ghostFlight.system, 97);
     assert.match(h.api.formatGhostDebugProgress(h.run), /6:97:16/);
-    assert.equal(h.clicks.length, 2);
-    assert.match(h.clicks[0], /allresources/);
-    assert.equal(h.clicks[1], '#sendFleet');
+    assert.equal(h.clicks.length, 3);
+    assert.equal(h.clicks[0], '#missionButton16');
+    assert.match(h.clicks[1], /allresources/);
+    assert.equal(h.clicks[2], '#sendFleet');
 });
 
 test('Ghost searches both sides without retesting a system, including at a circular boundary', () => {

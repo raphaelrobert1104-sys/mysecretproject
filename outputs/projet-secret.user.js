@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.26.4
+// @version      6.26.5
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.26.4';
+    const SCRIPT_VERSION = '6.26.5';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -317,7 +317,8 @@
     const GHOST_CONTINUE_SELECTOR = '#continueToFleet2 > span';
     const GHOST_POSITION_SELECTOR = '#position';
     const GHOST_SYSTEM_SELECTOR = '#system';
-    const GHOST_MISSION_SELECTOR = '#missionButton6';
+    const GHOST_MISSION_ID = 16;
+    const GHOST_MISSION_SELECTOR = '#missionButton' + GHOST_MISSION_ID;
     const GHOST_SPEED_SELECTOR = '#speedPercentage';
     const GHOST_RETURN_TIME_SELECTOR = '#returnTime';
     const GHOST_LOAD_ALL_RESOURCES_SELECTOR =
@@ -6316,7 +6317,7 @@
 
                 if (run.phase === 'ghost-select-mission') {
                     updateRun(runId, {
-                        message: 'Ghost — action 4/6 (2/2) : sélectionner la mission Espionner…',
+                        message: 'Ghost — action 4/6 (2/2) : sélectionner la mission Voyage…',
                     });
                     refreshUi();
                     const missionButton = await waitForElement(GHOST_MISSION_SELECTOR, {
@@ -6331,8 +6332,8 @@
                             GHOST_DELAY_MIN_MS,
                             GHOST_DELAY_MAX_MS
                         ),
-                        ghostPendingDelayLabel: 'la sélection de la mission Espionner',
-                        message: 'Ghost — mission Espionner sélectionnée ; préparation de la vitesse minimale calculée.',
+                        ghostPendingDelayLabel: 'la sélection de la mission Voyage',
+                        message: 'Ghost — mission Voyage sélectionnée ; préparation de la vitesse minimale calculée.',
                     });
                     refreshUi();
                     missionButton.click();
@@ -6819,7 +6820,7 @@
         const destination = dispatcher?.targetPlanet;
         return value('#galaxy') === galaxy && value(GHOST_SYSTEM_SELECTOR) === system &&
             value(GHOST_POSITION_SELECTOR) === GHOST_TARGET_POSITION &&
-            Number(dispatcher?.mission) === 6 &&
+            Number(dispatcher?.mission) === GHOST_MISSION_ID &&
             Number(dispatcher?.realSpeedPercent) === speedPercent / 10 &&
             Number(dispatcher?.speedPercent) === speedPercent / 10 &&
             (!destination || (Number(destination.galaxy) === galaxy &&
@@ -8944,7 +8945,7 @@
                 'ghost-after-continue': 'Action 4/6 — attendre la page de destination',
                 'ghost-wait-destination-page': 'Action 4/6 — attendre la page de destination',
                 'ghost-set-position': 'Action 4/6 — renseigner la position 16',
-                'ghost-select-mission': 'Action 4/6 — sélectionner Espionner',
+                'ghost-select-mission': 'Action 4/6 — sélectionner Voyage',
                 'ghost-set-system': 'Action 5/6 — vérifier le système et la vitesse',
                 'ghost-load-all-resources': 'Action 6/6 (1/2) — charger toutes les ressources',
                 'ghost-send-fleet': 'Action 6/6 (2/2) — envoyer la flotte',
