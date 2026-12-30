@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projet secret — boucle multi-liens
 // @namespace    local.projet-secret
-// @version      6.26.5
+// @version      6.26.7
 // @updateURL    https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @downloadURL  https://github.com/raphaelrobert1104-sys/mysecretproject/releases/latest/download/projet-secret.user.js
 // @description  Automatise Ressources, Expédition V2, Attaques, Forme de vie, Import, Constructions, Ghost, Rappatriement et Switch FDV avec configurations privées.
@@ -21,7 +21,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '6.26.5';
+    const SCRIPT_VERSION = '6.26.7';
     const CONFIG_KEYS = {
         1: 'secretMultiLinkConfig',
         2: 'secretMultiLinkConfig2',
@@ -62,7 +62,7 @@
         2: 10,
         4: 14,
         6: 1,
-        7: 13,
+        7: 14,
         8: 1,
         9: 1,
         11: 1,
@@ -73,7 +73,7 @@
     const PAGE_TIMEOUT_MS = 45000;
     const ELEMENT_TIMEOUT_MS = 7000;
     const ACTION_DELAY_FACTOR = 0.7;
-    const MAX_CONSTRUCTION_ORDERS = 13;
+    const MAX_CONSTRUCTION_ORDERS = MAX_LINKS_BY_PROFILE[7];
     const BUILDING_BATCH_SIZE = 5;
     // Coûts de base hors bonus : métal, cristal, deutérium ; facteur en centièmes.
     // https://board.fr.ogame.gameforge.com/index.php?thread/710820-options-formules/
@@ -1391,7 +1391,7 @@
         host.style.setProperty('opacity', '1', 'important');
         host.style.setProperty('pointer-events', 'auto', 'important');
 
-        const constructionLinkRows = Array.from({ length: 13 }, (_, index) => `
+        const constructionLinkRows = Array.from({ length: MAX_CONSTRUCTION_ORDERS }, (_, index) => `
             <div class="named-link-row">
                 <span>${index + 1}</span>
                 <input class="named-link-name" type="text" maxlength="60" autocomplete="off" placeholder="Nom">
@@ -2638,8 +2638,8 @@
                         <p class="field-help">Renseignez un nom d’affichage et son URL. Les lignes entièrement vides sont ignorées.</p>
                         <div class="named-links-grid">${constructionLinkRows}</div>
                         <div class="under-input">
-                            <span>Minimum 1, maximum 13</span>
-                            <span class="named-links-counter">0 / 13</span>
+                            <span>Minimum 1, maximum ${MAX_CONSTRUCTION_ORDERS}</span>
+                            <span class="named-links-counter">0 / ${MAX_CONSTRUCTION_ORDERS}</span>
                         </div>
                     </div>
                     <label class="repeat-row">
@@ -2704,7 +2704,7 @@
                     <div class="construction-orders">
                         <div class="construction-orders-header">
                             <span>Ordres à exécuter</span>
-                            <span class="construction-orders-counter">1 / 13</span>
+                            <span class="construction-orders-counter">1 / ${MAX_CONSTRUCTION_ORDERS}</span>
                         </div>
                         <div class="construction-orders-list"></div>
                         <button type="button" class="construction-add-order">＋ Ajouter une ligne</button>
@@ -3676,7 +3676,7 @@
                       : editingProfileId === 6
                         ? 'Une URL unique. Import clique sur le maximum, sur Payer, puis récupère l’objet.'
                       : editingProfileId === 7
-                          ? 'Utilisez une Page de chargement qui active la planète mère avant chaque transport. Ajoutez jusqu’à 13 liens de flotte vers les destinations, par ordre de priorité.'
+                          ? `Utilisez une Page de chargement qui active la planète mère avant chaque transport. Ajoutez jusqu’à ${MAX_CONSTRUCTION_ORDERS} liens de flotte vers les destinations, par ordre de priorité.`
                           : editingProfileId === 8
                             ? 'Une URL unique pour Ghost. Elle reste enregistrée dans le stockage privé de Tampermonkey.'
                           : editingProfileId === 9
@@ -3764,8 +3764,8 @@
                 const count = refs.namedLinkNames.reduce((total, input, index) => {
                     return total + (input.value.trim() || refs.namedLinkUrls[index].value.trim() ? 1 : 0);
                 }, 0);
-                refs.namedLinksCounter.textContent = `${count} / 13`;
-                refs.namedLinksCounter.style.color = count > 13 ? '#fecaca' : '#94a3b8';
+                refs.namedLinksCounter.textContent = `${count} / ${MAX_CONSTRUCTION_ORDERS}`;
+                refs.namedLinksCounter.style.color = count > MAX_CONSTRUCTION_ORDERS ? '#fecaca' : '#94a3b8';
                 return;
             }
             const count = refs.textarea.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).length;
@@ -6315,32 +6315,7 @@
                     continue;
                 }
 
-                if (run.phase === 'ghost-select-mission') {
-                    updateRun(runId, {
-                        message: 'Ghost — action 4/6 (2/2) : sélectionner la mission Voyage…',
-                    });
-                    refreshUi();
-                    const missionButton = await waitForElement(GHOST_MISSION_SELECTOR, {
-                        timeoutMs: ELEMENT_TIMEOUT_MS,
-                        clickable: true,
-                    });
-                    if (!getActiveRun(runId)) return;
-
-                    updateRun(runId, {
-                        phase: 'ghost-set-system',
-                        ghostPendingDelayMs: getRandomDelayMs(
-                            GHOST_DELAY_MIN_MS,
-                            GHOST_DELAY_MAX_MS
-                        ),
-                        ghostPendingDelayLabel: 'la sélection de la mission Voyage',
-                        message: 'Ghost — mission Voyage sélectionnée ; préparation de la vitesse minimale calculée.',
-                    });
-                    refreshUi();
-                    missionButton.click();
-                    continue;
-                }
-
-                if (run.phase === 'ghost-set-system') {
+                if (run.phase === 'ghost-select-mission' || run.phase === 'ghost-set-system') {
                     await findGhostFlight(run);
                     continue;
                 }
@@ -6813,18 +6788,74 @@
         }
     }
 
-    function ghostRouteMatches(run, system, speedPercent) {
+    function ghostDestinationMatches(run, system) {
         const { galaxy } = ghostOrigin(run.ghostSettings);
         const value = selector => Number(document.querySelector(selector)?.value);
-        const dispatcher = unsafeWindow?.fleetDispatcher;
-        const destination = dispatcher?.targetPlanet;
+        const destination = unsafeWindow?.fleetDispatcher?.targetPlanet;
         return value('#galaxy') === galaxy && value(GHOST_SYSTEM_SELECTOR) === system &&
             value(GHOST_POSITION_SELECTOR) === GHOST_TARGET_POSITION &&
-            Number(dispatcher?.mission) === GHOST_MISSION_ID &&
-            Number(dispatcher?.realSpeedPercent) === speedPercent / 10 &&
-            Number(dispatcher?.speedPercent) === speedPercent / 10 &&
             (!destination || (Number(destination.galaxy) === galaxy &&
                 Number(destination.system) === system && Number(destination.position) === GHOST_TARGET_POSITION));
+    }
+
+    function ghostVoyageSelected() {
+        const dispatcher = unsafeWindow?.fleetDispatcher;
+        return Number(dispatcher?.mission ?? dispatcher?.missionId) === GHOST_MISSION_ID &&
+            fcMission(document, dispatcher, GHOST_MISSION_ID);
+    }
+
+    async function confirmGhostVoyage(run, system) {
+        const deadline = Date.now() + ELEMENT_TIMEOUT_MS;
+        let attempts = 0;
+        let nextClick = Date.now();
+        let stableSince = null;
+        let reason = 'destination non actualisée';
+        while (Date.now() < deadline) {
+            if (!getActiveRun(run.runId)) return false;
+            checkGhostMoon(run.ghostSettings, run.ghostOriginUrl);
+            const dispatcher = unsafeWindow?.fleetDispatcher;
+            if (!dispatcher || !ghostDestinationMatches(run, system)) {
+                stableSince = null;
+                reason = !dispatcher ? 'contrôleur de flotte indisponible' : 'destination non actualisée';
+            } else if (ghostVoyageSelected()) {
+                stableSince ??= Date.now();
+                if (Date.now() - stableSince >= 300) return true;
+                reason = 'sélection instable';
+            } else if (Number(dispatcher.mission ?? dispatcher.missionId) === GHOST_MISSION_ID) {
+                // Ne pas recliquer si le contrôleur indique déjà Voyage et que l'interface tarde.
+                stableSince = null;
+                reason = 'mission affichée différente de celle du jeu';
+            } else {
+                stableSince = null;
+                // La liste des missions peut être reconstruite après chaque changement de système.
+                const candidates = [...document.querySelectorAll(GHOST_MISSION_SELECTOR)];
+                const button = candidates.find(el => el.isConnected && isElementVisible(el) &&
+                    isElementClickable(el) && !el.closest('.disabled, .off, [hidden], [aria-disabled="true"]'));
+                reason = !candidates.length ? 'bouton absent' : !button ? 'bouton indisponible' :
+                    'sélection non confirmée par OGame';
+                if (button && attempts < 2 && Date.now() >= nextClick) {
+                    const label = button.querySelector('.textlabel');
+                    const target = attempts && label && isElementVisible(label) && isElementClickable(label)
+                        ? label : button;
+                    attempts++;
+                    nextClick = Date.now() + 1500;
+                    updateRun(run.runId, {
+                        message: `Ghost — Voyage : sélection ${attempts}/2, confirmation en attente…`,
+                    });
+                    refreshUi();
+                    target.click();
+                }
+            }
+            await delay(100);
+        }
+        throw new Error(`Ghost : Voyage — ${reason} (système ${system}, position 16). Aucun envoi.`);
+    }
+
+    function ghostRouteMatches(run, system, speedPercent) {
+        const dispatcher = unsafeWindow?.fleetDispatcher;
+        return ghostDestinationMatches(run, system) && ghostVoyageSelected() &&
+            Number(dispatcher?.realSpeedPercent) === speedPercent / 10 &&
+            Number(dispatcher?.speedPercent) === speedPercent / 10;
     }
 
     function ghostFlightSnapshot() {
@@ -6874,6 +6905,9 @@
             } else stable = null;
             await delay(100);
         }
+        if (!ghostVoyageSelected()) {
+            throw new Error('Ghost : la mission Voyage n’est plus sélectionnée. Aucun envoi.');
+        }
         throw new Error('Ghost : trajet, vitesse ou heure de retour non actualisés par OGame. Aucun envoi.');
     }
 
@@ -6908,7 +6942,6 @@
     async function findGhostFlight(run) {
         const { runId, ghostSettings: settings, ghostSlowestSpeed: slowest } = run;
         const targetMs = getGhostTargetMs(run);
-        const systemField = await waitForElement(GHOST_SYSTEM_SELECTOR, { timeoutMs: ELEMENT_TIMEOUT_MS });
         let firstSpeed = 10;
         let trials = 0;
         while (firstSpeed <= 100 && trials < GHOST_SYSTEM_SEARCH_MAX_ITERATIONS) {
@@ -6920,6 +6953,8 @@
                 if (!getActiveRun(runId)) return;
                 checkGhostMoon(settings, run.ghostOriginUrl);
                 const speed = guess.speedPercent;
+                const systemField = await waitForElement(GHOST_SYSTEM_SELECTOR, { timeoutMs: ELEMENT_TIMEOUT_MS });
+                if (!getActiveRun(runId)) return;
                 const alreadySelected = ghostRouteMatches(run, system, speed);
                 const before = ghostFlightSnapshot();
                 before.returnMs = parseGhostReturnTimeMs(before.time);
@@ -6929,9 +6964,20 @@
                 });
                 refreshUi();
                 if (Number(systemField.value) !== system) setFormControlValue(systemField, String(system));
+                if (!await confirmGhostVoyage(run, system)) return;
+                updateRun(runId, {
+                    phase: 'ghost-set-system',
+                    message: `Ghost — Voyage confirmé, système ${system} à ${speed} %.`,
+                });
+                refreshUi();
+                if (trials === 1) {
+                    await delay(getRandomDelayMs(GHOST_DELAY_MIN_MS, GHOST_DELAY_MAX_MS));
+                    if (!getActiveRun(runId)) return;
+                }
                 if (!samples.length) await setOgameFleetSpeedPercent(speed, runId);
                 if (!getActiveRun(runId)) return;
                 await delay(getRandomDelayMs(GHOST_DELAY_MIN_MS, GHOST_DELAY_MAX_MS));
+                if (!ghostVoyageSelected() && !await confirmGhostVoyage(run, system)) return;
                 const sample = await waitForGhostFlight(run, system, speed, alreadySelected ? null : before);
                 if (!sample) return;
                 if (isGhostReturnWithinTolerance(sample.returnMs, targetMs, settings)) {
@@ -11083,7 +11129,7 @@
 
     function planConstructionTour(building, destinations, budget, config, transporterType, options = {}) {
         if (!destinations.length || destinations.length > MAX_CONSTRUCTION_ORDERS) {
-            throw new Error('Choisissez entre 1 et 13 destinations.');
+            throw new Error(`Choisissez entre 1 et ${MAX_CONSTRUCTION_ORDERS} destinations.`);
         }
         if (budget && !validStock(budget)) throw new Error('Budget invalide.');
         const capacity = BigInt(transporterType === 'large'

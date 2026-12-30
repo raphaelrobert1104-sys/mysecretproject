@@ -13,6 +13,7 @@ const code = source.replace('void boot().catch(showStartupError);', `
         executeStep, stopAutomation, failRun, startActionSequence, finishCurrentLink,
         resumeConstructionAutomation, resumeLifeformAutomation, resumeRepatriationAutomation,
         buildingUpgradeCost, planConstructionTour, parseBuildingBudget, startConstructionAutomation,
+        parseNamedLinks, getConstructionRunOrders,
         parseEmpirePlanets, readPlanEmpire, captureLifeformLevels, planMillions, planUrlCoordinates,
         optimizeHiding, hideLevelPrices, applyHideDiscounts, loadHideSnapshot, hideConflict,
         fcNumber, fcValidate, fcIdentity, fcFleetPage, fcCheckFlight, fcMission, fcWait, fcTrip,
@@ -23,6 +24,7 @@ const code = source.replace('void boot().catch(showStartupError);', `
         calculateGhostCoordinateSuggestion, startGhostAutomation, resumeGhostAutomation,
         getStoredConfig, saveConfig, parseGhostSettings, ghostDistance, ghostOrigin, nextGhostSystem,
         isGhostReturnWithinTolerance, waitForGhostFlight, formatGhostDebugProgress, calculateGhostFlightSeconds,
+        confirmGhostVoyage,
         mockGhostControls(applySpeed) {
             setOgameFleetSpeedPercent = applySpeed;
             setFormControlValue = (field, value) => { field.value = value; };
@@ -314,6 +316,28 @@ test('Construction budget in millions keeps units exact and rejects invalid inpu
     for (const input of ['1.0000001', '-2', '', '1e3', 'NaN']) assert.equal(parse(input), null);
 });
 
+test('Constructions preserves 14 named destinations and resumes all 14 orders, but rejects a 15th', async () => {
+    const h = harness(7);
+    const links = Array.from({ length: 14 }, (_, i) => ({
+        name: 'P' + (i + 1), url: url + '?p=' + (i + 1),
+    }));
+    const parsed = h.api.parseNamedLinks(links);
+    assert.equal(parsed.error, '');
+    h.api.saveConfig(7, { constructionLoadingUrl: url, namedLinks: parsed.namedLinks });
+    const config = h.api.getStoredConfig(7);
+    assert.deepEqual(Array.from(config.namedLinks, link => ({ ...link })), links);
+    const targets = links.map((_, selectedLinkIndex) => ({ selectedLinkIndex, current: 0, target: 1 }));
+    const plan = rows => h.api.planConstructionTour('metal', rows, [840n, 210n, 0n], config, 'large');
+    const { orders } = plan(targets);
+    assert.equal(orders.length, 14);
+    await h.api.startConstructionAutomation({ planned: true, orders });
+    const resumed = h.api.getConstructionRunOrders(h.run);
+    assert.equal(resumed.length, 14);
+    assert.equal(resumed[13].selectedLinkIndex, 13);
+    assert.equal(resumed[13].destinationUrl, links[13].url);
+    assert.throws(() => plan([...targets, targets[0]]), /entre 1 et 14 destinations/);
+});
+
 test('Construction funds one complete batch per destination in order without double-spending', () => {
     const { planConstructionTour: plan } = harness(7).api;
     const config = { largeTransporterCapacity: 1000, smallTransporterCapacity: 100,
@@ -549,6 +573,17 @@ function ghostPage(phase = 'ghost-send-fleet') {
         ghostTargetTimestamp: Date.UTC(2027, 9, 31, 1, 30),
     });
     h.run.ghostSettings = h.api.parseGhostSettings();
+    const voyage = {
+        ...h.button('#missionButton16'),
+        closest: () => null,
+        querySelector: () => null,
+    };
+    h.document.querySelectorAll = selector => {
+        if (selector === '#missionButton16') return h.voyage ? [h.voyage] : [];
+        if (selector === '#fleet2 input[name="mission"]' && h.missionInput) return [h.missionInput];
+        return [];
+    };
+    h.voyage = voyage;
     const elements = {
         'meta[name="ogame-planet-type"]': { content: 'moon' },
         'meta[name="ogame-planet-coordinates"]': { content: '6:109:15' },
@@ -656,6 +691,54 @@ test('Ghost checks the live destination, speed, mission and moon immediately bef
     assert.match(h.api.formatGhostDebugProgress(h.run), /6:110:16 · 20 %/);
 });
 
+test('Ghost waits for destination and enabled Voyage, then retries on the replacement label', async () => {
+    const h = ghostPage('ghost-select-mission');
+    const dispatcher = h.game.fleetDispatcher;
+    dispatcher.targetPlanet.system = 109;
+    dispatcher.mission = 6;
+    const start = h.now;
+    h.voyage.closest = () => h.now - start < 600 ? {} : null;
+    h.onDelay = () => {
+        if (h.now - start >= 400) dispatcher.targetPlanet.system = 110;
+    };
+    const times = [];
+    h.onClick = selector => {
+        times.push(h.now - start);
+        if (selector === '#missionButton16') {
+            h.voyage = { ...h.voyage, querySelector: () => h.button('.textlabel') };
+        } else if (selector === '.textlabel') dispatcher.mission = '16';
+    };
+    assert.equal(await h.api.confirmGhostVoyage(h.run, 110), true);
+    assert.deepEqual(h.clicks, ['#missionButton16', '.textlabel']);
+    assert.ok(times[0] >= 600 && times[1] - times[0] >= 1500);
+});
+
+test('Ghost refuses unconfirmed Voyage, disabled buttons and conflicting mission fields', async () => {
+    for (const failure of ['absent', 'disabled', 'ignored', 'conflict']) {
+        const h = ghostPage('ghost-select-mission');
+        h.game.fleetDispatcher.mission = 6;
+        if (failure === 'absent') h.voyage = null;
+        if (failure === 'disabled') h.voyage.closest = () => ({});
+        if (failure === 'conflict') {
+            h.missionInput = { value: '6' };
+            h.game.fleetDispatcher.mission = 16;
+        }
+        await assert.rejects(h.api.confirmGhostVoyage(h.run, 110), /Voyage.*Aucun envoi/);
+        assert.ok(h.clicks.every(selector => selector === '#missionButton16'));
+        assert.equal(h.clicks.length, failure === 'ignored' ? 2 : 0);
+    }
+});
+
+test('Ghost cancels a pending Voyage retry and never clicks an already selected mission', async () => {
+    const h = ghostPage('ghost-select-mission');
+    assert.equal(await h.api.confirmGhostVoyage(h.run, 110), true);
+    assert.deepEqual(h.clicks, []);
+    h.game.fleetDispatcher.mission = 0;
+    h.onDelay = () => h.api.stopAutomation('Annulé');
+    assert.equal(await h.api.confirmGhostVoyage(h.run, 110), false);
+    assert.deepEqual(h.clicks, ['#missionButton16']);
+});
+
 test('Ghost selects Voyage, recalibrates on the real return and sends only on mission 16', async () => {
     const h = ghostPage('ghost-select-mission');
     assert.match(h.api.formatGhostDebugProgress(h.run), /sélectionner Voyage/);
@@ -668,7 +751,10 @@ test('Ghost selects Voyage, recalibrates on the real return and sends only on mi
     const dispatcher = h.game.fleetDispatcher;
     dispatcher.mission = 6;
     h.onClick = selector => {
-        if (selector === '#missionButton16') dispatcher.mission = 16;
+        if (selector === '#missionButton16') {
+            assert.equal(dispatcher.targetPlanet.system, 99);
+            dispatcher.mission = 16;
+        }
         else assert.equal(dispatcher.mission, 16);
     };
     const pad = n => String(n).padStart(2, '0');
@@ -683,6 +769,7 @@ test('Ghost selects Voyage, recalibrates on the real return and sends only on mi
         h.elements['#returnTime'] = node(pad(dt.getUTCDate()) + '.01.27 ' + dt.toISOString().slice(11, 19));
     }
     h.api.mockGhostControls(speed => {
+        dispatcher.mission = 0; // A speed refresh can clear the selected mission.
         dispatcher.realSpeedPercent = dispatcher.speedPercent = speed / 10;
         refresh();
     });
@@ -699,10 +786,10 @@ test('Ghost selects Voyage, recalibrates on the real return and sends only on mi
     assert.equal(h.run.ghostFlight.speedPercent, 10);
     assert.equal(h.run.ghostFlight.system, 97);
     assert.match(h.api.formatGhostDebugProgress(h.run), /6:97:16/);
-    assert.equal(h.clicks.length, 3);
-    assert.equal(h.clicks[0], '#missionButton16');
-    assert.match(h.clicks[1], /allresources/);
-    assert.equal(h.clicks[2], '#sendFleet');
+    assert.equal(h.clicks.length, 4);
+    assert.deepEqual(h.clicks.slice(0, 2), ['#missionButton16', '#missionButton16']);
+    assert.match(h.clicks[2], /allresources/);
+    assert.equal(h.clicks[3], '#sendFleet');
 });
 
 test('Ghost searches both sides without retesting a system, including at a circular boundary', () => {
